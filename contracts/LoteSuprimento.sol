@@ -1,12 +1,35 @@
 //SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.9;
 
-import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+contract LoteSuprimento {
+    enum Estado {
+        Livre,
+        EmTransito,
+        Entregue,
+        Recolhido
+    }
 
-contract LoteSuprimento is ERC20 {
+    struct Bula {
+        bytes32 nomeSuprimento;
+        string indicacao;
+        string contraindicacao;
+        string posologia;
+    }
 
-    constructor() ERC20("LoteSuprimento", "LTS") {
-        
+    address public fabricante;
+    Estado public estado;
+    address public custodiante;
+    uint256 public qtdSuprimentos;
+    Bula public bula;
+    uint256 public dataValidade;
+
+    constructor(address custodianteAddr, uint256 qtdSup, Bula memory b,  uint256 validade) {
+        fabricante = msg.sender;
+        estado = Estado.Livre;
+        custodiante = custodianteAddr;
+        qtdSuprimentos = qtdSup;
+        bula = b;
+        dataValidade = validade;
     }
 }
 

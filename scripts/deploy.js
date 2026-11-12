@@ -22,7 +22,7 @@ async function main() {
 
   console.log("Account balance:", (await deployer.getBalance()).toString());
 
-  const Token = await ethers.getContractFactory("Turing");
+  const Token = await ethers.getContractFactory("LoteSuprimento");
   const token = await Token.deploy();
   await token.deployed();
 
@@ -45,7 +45,7 @@ function saveFrontendFiles(token) {
     JSON.stringify({ Token: token.address }, undefined, 2)
   );
 
-  const TokenArtifact = artifacts.readArtifactSync("Turing");
+  const TokenArtifact = artifacts.readArtifactSync("LoteSuprimento");
 
   fs.writeFileSync(
     path.join(contractsDir, "Token.json"),
