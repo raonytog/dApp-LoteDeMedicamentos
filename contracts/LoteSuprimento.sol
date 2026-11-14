@@ -3,12 +3,13 @@ pragma solidity ^0.8.9;
 
 contract LoteSuprimento {
     enum Estado {
-        Livre,
-        EmTransito,
-        Entregue,
-        Recolhido
+        Fabricado,  // 0. estado inicial do lote
+        Recolhido,  // 1. lote recolhido pela transportadora
+        EmTransito, // 2. lote em transito pela transportadora
+        Entregue    // 3. lote entregue ao custodiante
     }
 
+    // pendente: como armazenar isso? struct? hash?
     struct Bula {
         bytes32 nomeSuprimento;
         string indicacao;
@@ -25,7 +26,7 @@ contract LoteSuprimento {
 
     constructor(address custodianteAddr, uint256 qtdSup, Bula memory b,  uint256 validade) {
         fabricante = msg.sender;
-        estado = Estado.Livre;
+        estado = Estado.Fabricado;
         custodiante = custodianteAddr;
         qtdSuprimentos = qtdSup;
         bula = b;
