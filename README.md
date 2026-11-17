@@ -26,3 +26,17 @@
 * transferir custodia
 * get do historico
 * alterar status do lote
+
+
+## Controle de acesso
+* Fabricante define quem poderia acompanhar o tramite do lote e as entregas. Modalidade publica e restrita (somente endereços definidos).
+
+* 3 fronts: um do fabricante, membro da cadeia e o outro usuário padrão que poderia ver informações dos medicamentos no fim da cadeia.
+
+* Evento: fabricante consegue acompanhar o trajeto durante todo o processo de entrega. Fazer no front esse acompanhamento da entrega.
+
+* Evento: sinalizar data de validade.
+
+* Histórico de como o medicamento estava durante o processo de entrega do medicamento (temperatura). Da para inserir evento no meio.
+
+* Tirar struct Bula e adicionar apenas o hash de alguma especie de item que registre a bula.
