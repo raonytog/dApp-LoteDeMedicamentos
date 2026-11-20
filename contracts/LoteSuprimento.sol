@@ -11,27 +11,26 @@ contract LoteSuprimento is Initializable {
         Entregue    // 3. lote entregue ao custodiante
     }
 
+    Estado public estado;
+    address public fabricante;
+    address public custodiante;
+    uint256 public qtdSuprimentos;
     bytes32 public hashMedicamento;
     bytes32 public nomeSuprimento;
-    address public fabricante;
-    Estado public estado;
-    address public custodiante;
-    address public destinatario;
-    uint256 public qtdSuprimentos;
     uint256 public dataValidade;
+    bool public privacidade;        // true = privado, false = publico
+    address public destinatario;
 
     constructor() {
         _disableInitializers();
     }
 
-    function initialize(
-        address fabricante_,
-        address custodiante_,
-        uint256 qtdSuprimentos_,
-        bytes32 hashMedicamento_,
-        bytes32 nomeSuprimento_,
-        uint256 validade_
-    ) external initializer {
+    modifier onlyCustodiante() {
+        require(msg.sender == custodiante, "Apenas o custodiante atual pode executar essa acao");
+        _;
+    }
+
+    function initialize( address fabricante_, address custodiante_, uint256 qtdSuprimentos_, bytes32 hashMedicamento_, bytes32 nomeSuprimento_, uint256 validade_, bool privacidade_) external initializer { 
         fabricante = fabricante_;
         estado = Estado.Fabricado;
         custodiante = custodiante_;
@@ -39,5 +38,33 @@ contract LoteSuprimento is Initializable {
         hashMedicamento = hashMedicamento_;
         nomeSuprimento = nomeSuprimento_;
         dataValidade = validade_;
+        privacidade = privacidade_;
+    }
+    
+    function transferirCustodia(address destinatario_) external onlyCustodiante {
+        require(custodiante != destinatario_, "O custodiante atual nao pode transferir a custodia para ele mesmo");
+
+        custodiante = destinatario_;
+    }
+
+    function alterarEstado() external onlyCustodiante {
+        require(estado != Estado.Entregue, "O lote ja foi entregue");
+
+        if (estado == Estado.Fabricado)         estado = Estado.Recolhido;      // acabou de ser criado, eh recolhido
+        else if (estado == Estado.Recolhido)    estado = Estado.EmTransito;     // pós recolhido, ele só pode estar em transito
+
+        else if (estado == Estado.EmTransito) {                             
+            if (custodiante != destinatario)    estado = Estado.Recolhido;      // o lote recebeu outro custodiante
+            else                                estado = Estado.Entregue;       // o lote chegou ao destinatario
+        }
+
+        //* e o else geral faz algo? */
+    }
+
+    function getHistorio() external onlyCustodiante {
+        /**
+         * nao faco a menor ideia de como isso seria feito aqui
+         * só o custodiante pode ver o historico?
+         */
     }
 }
