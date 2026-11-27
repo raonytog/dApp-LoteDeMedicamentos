@@ -9,16 +9,17 @@ contract LoteFactory {
     address public template;
 
     event AdministradorAdicionado(address indexed admin, string codenome);
-    mapping(string => address)  public administradores;     // o codenome do adm devolve o endereco dele
-    mapping(address => bool)    public isAdmin;             // o endereco do adm devolve se ele e adm ou nao
+    mapping(string => address)      public administradores;     // o codenome do adm devolve o endereco dele
+    mapping(address => bool)        public isAdmin;             // o endereco do adm devolve se ele e adm ou nao
 
     event FabricanteAdicionado(address indexed fabricante, string codenome);
     event FabricanteRemovido(address indexed fabricante, string codenome);
-    mapping(string => address)  public fabricantes;         // o codenome do fabricante devolve o endereco dele
-    mapping(address => bool)    public isFabricante;        // o endereco do fabricante devolve se ele e fabricante ou nao
+    mapping(string => address)      public fabricantes;         // o codenome do fabricante devolve o endereco dele
+    mapping(address => bool)        public isFabricante;        // o endereco do fabricante devolve se ele e fabricante ou nao
+    mapping(address => address[])   public fabricanteLotes;     // o endereco do fabricante devolve a lista de lotes dele
 
     event LoteCreated(address indexed lote);
-    mapping(string => address)  public lotes;               // o codenome/id do lote devolve o endereco do lote
+    mapping(string => address)  public lotes;   // o codenome/id do lote devolve o endereco do lote
     uint256 private _totalLotes;
 
     constructor() {
@@ -64,31 +65,29 @@ contract LoteFactory {
         require(bytes(codenome_).length > 0, "Codenome nao pode ser vazio");
         require(isFabricante[fabricantes[codenome_]] == true, "Fabricante nao esta cadastrado");
 
+        emit FabricanteRemovido(fabricantes[codenome_], codenome_);
         isFabricante[fabricantes[codenome_]] = false;
         delete fabricantes[codenome_];
-        emit FabricanteRemovido(fabricantes[codenome_], codenome_);
     }
 
     // ---------- funcoes para fabricantes ----------
-    function addLote(address custodiante_, uint256 qtdSuprimentos_, bytes32 hashMedicamento_, bytes32 nomeSuprimento_, uint256 validade_, bool privacidade_) 
+    function addLote(
+        address custodiante_, 
+        uint256 qtdSuprimentos_, 
+        bytes32 hashMedicamento_, 
+        bytes32 nomeSuprimento_, 
+        uint256 validade_, 
+        bool privacidade_,
+        address destinatario_) 
         external onlyFabricante returns (address lote) 
     {
-        /**
-         * Estou deixando essa funcao em destaque para conversar com voce oq acha q seria melhor fazer
-         * o impasse q cheguei é sobre oq seria o 'codenome' do lote
-         * pq para o frontend, é interessante q tenhamos como referenciar ele de algum jeito
-         * inicialmente pensei em referenciar os lotes da seguinte maneira: mapping(string => address)  public lotes;
-         * mas n sei oq seria o code nome: a hash? o nome? os dois?
-         * o ponto é q isso parece simples demais e talvez dois fabricantes possam ter produtos com essas informacoes iguais
-         */
         lote = Clones.clone(template);
         LoteSuprimento(lote).initialize(
-            msg.sender, custodiante_, qtdSuprimentos_, hashMedicamento_, nomeSuprimento_, validade_, privacidade_
+            _totalLotes, msg.sender, custodiante_, qtdSuprimentos_, hashMedicamento_, nomeSuprimento_, validade_, privacidade_, destinatario_
         );
 
-        /**
-         * sabendo doq citei antes, falta de fato adicionar o lote na lista da factory
-         */
+        _totalLotes++;
+        fabricanteLotes[msg.sender].push(lote); // Adiciona o lote a lista do fabricante
 
         emit LoteCreated(lote);
     }
