@@ -16,15 +16,15 @@ contract LoteFactory {
     event FabricanteRemovido(address indexed fabricante, string codenome);
     mapping(string => address)      public fabricantes;         // o codenome do fabricante devolve o endereco dele
     mapping(address => bool)        public isFabricante;        // o endereco do fabricante devolve se ele e fabricante ou nao
-    mapping(address => address[])   public fabricanteLotes;     // o endereco do fabricante devolve a lista de lotes dele
+    mapping(address => address[])   public lotesDoFabricante;     // o endereco do fabricante devolve a lista de lotes dele
 
-    event LoteCreated(address indexed lote);
-    mapping(string => address)  public lotes;   // o codenome/id do lote devolve o endereco do lote
-    uint256 private _totalLotes;
+    event LoteCreated(uint256 indexed id, address indexed fabricante, address lote);
+    mapping(uint256 => address)  public lotes;   // o codenome/id do lote devolve o endereco do lote
+    uint256 private _totalLotes;                // total de lotes
+    uint256 public _idSequence;                         // ids gerados (se usasse o total, haveria sobreposicao de ids caso um lote fosse deletado)
 
     constructor() {
         template = address(new LoteSuprimento());
-
         _setAdmin(msg.sender, "admin");
     }
 
@@ -81,22 +81,26 @@ contract LoteFactory {
         address destinatario_) 
         external onlyFabricante returns (address lote) 
     {
+        _totalLotes++;
+        _idSequence++;
         lote = Clones.clone(template);
+
+        //** o custodiante podia ser logo o msg.sender tb */
         LoteSuprimento(lote).initialize(
-            _totalLotes, msg.sender, custodiante_, qtdSuprimentos_, hashMedicamento_, nomeSuprimento_, validade_, privacidade_, destinatario_
+            _idSequence, msg.sender, custodiante_, qtdSuprimentos_, hashMedicamento_, nomeSuprimento_, validade_, privacidade_, destinatario_
         );
 
-        _totalLotes++;
-        fabricanteLotes[msg.sender].push(lote); // Adiciona o lote a lista do fabricante
+        lotes[_idSequence] = lote; // Adiciona o lote a lista de lotes da factory
+        lotesDoFabricante[msg.sender].push(lote); // Adiciona o lote a lista do fabricante
 
-        emit LoteCreated(lote);
+        emit LoteCreated(_idSequence, msg.sender, lote);
     }
 
-    function delLote(string memory codenome_) external onlyFabricante {
-        require(bytes(codenome_).length > 0, "Codenome nao pode ser vazio");
-        require(lotes[codenome_] != address(0), "Lote nao esta cadastrado");
+    function delLote(uint256 id_) external onlyFabricante {
+        require(id_ > 0, "ID do lote nao pode ser zero");
+        require(lotes[id_] != address(0), "Lote nao esta cadastrado");
 
-        delete lotes[codenome_];
+        delete lotes[id_];
         _totalLotes--;
     }
 
@@ -104,15 +108,22 @@ contract LoteFactory {
         return _totalLotes;
     }
 
+    function getLote(uint256 id_) external onlyFabricante view returns (address) {
+        require(id_ > 0, "ID do lote nao pode ser zero");
 
-    function getLoteDoFabricante(string memory codenome_) external onlyFabricante view returns (address) {
-        /**
-         * essa funcao da errado se tiver mais de um lote do fabricante, eu acho
-         */
-        require(bytes(codenome_).length > 0, "Codenome nao pode ser vazio");
-
-        return lotes[codenome_];
+        return lotes[id_];
     }
 
+    function getLotesDoFabricante(address fabricante_) external view returns (address[] memory) {
+        require(fabricante_ != address(0), "Endereco do fabricante nao pode ser vazio");
+        return lotesDoFabricante[fabricante_];
+    }
 
+    function getEstadoLote(uint256 id_) external view returns (LoteSuprimento.Estado estado, address custodiante) {
+        address lote = lotes[id_];
+        require(lote != address(0), "Lote nao existe");
+
+        estado = LoteSuprimento(lote).estado();
+        custodiante = LoteSuprimento(lote).custodiante();
+    }
 }

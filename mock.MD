@@ -6,3 +6,6 @@ npx hardhat run scripts/deploy.js --network localhost
 ### frontend
 npm install
 npm run start
+
+### compila os contratos
+npx hardhat compile
