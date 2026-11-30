@@ -16,12 +16,13 @@ contract LoteFactory {
     event FabricanteRemovido(address indexed fabricante, string codenome);
     mapping(string => address)      public fabricantes;         // o codenome do fabricante devolve o endereco dele
     mapping(address => bool)        public isFabricante;        // o endereco do fabricante devolve se ele e fabricante ou nao
-    mapping(address => address[])   public lotesDoFabricante;     // o endereco do fabricante devolve a lista de lotes dele
+    mapping(address => address[])   public lotesDoFabricante;   // o endereco do fabricante devolve a lista de lotes dele
 
-    event LoteCreated(uint256 indexed id, address indexed fabricante, address lote);
-    mapping(uint256 => address)  public lotes;   // o codenome/id do lote devolve o endereco do lote
-    uint256 private _totalLotes;                // total de lotes
-    uint256 public _idSequence;                         // ids gerados (se usasse o total, haveria sobreposicao de ids caso um lote fosse deletado)
+    event LoteCriado(uint256 indexed id, address indexed fabricante, address lote);
+    event LoteDeletado(uint256 indexed id, address indexed fabricante, address lote);
+    mapping(uint256 => address)     private _lotes;
+    uint256 private _totalLotes;                   // total de lotes
+    uint256 public _idSequence;                    // ids gerados (se usasse o total, haveria sobreposicao de ids caso um lote fosse deletado)
 
     constructor() {
         template = address(new LoteSuprimento());
@@ -47,8 +48,19 @@ contract LoteFactory {
         emit AdministradorAdicionado(admin_, codenome_);
     }
 
-
     // ---------- funcoes para administradores ----------
+    function addAdministrador(address admin_, string memory codenome_) external onlyAdmin {
+        require(admin_ != address(0), "Endereco enviado nao pode ser vazio");
+        require(bytes(codenome_).length > 0, "Codenome nao pode ser vazio");
+        require(isAdmin[admin_] == false, "Administrador ja foi cadastrado");
+        require(administradores[codenome_] == address(0), "Codenome ja esta em uso");
+
+        isAdmin[admin_] = true;
+        administradores[codenome_] = admin_;
+
+        emit AdministradorAdicionado(admin_, codenome_);
+    }
+
     function addFabricante(address fabricante_, string memory codenome_) external onlyAdmin {
         require(fabricante_ != address(0), "Endereco enviado nao pode ser vazio");
         require(bytes(codenome_).length > 0, "Codenome nao pode ser vazio");
@@ -90,28 +102,48 @@ contract LoteFactory {
             _idSequence, msg.sender, custodiante_, qtdSuprimentos_, hashMedicamento_, nomeSuprimento_, validade_, privacidade_, destinatario_
         );
 
-        lotes[_idSequence] = lote; // Adiciona o lote a lista de lotes da factory
+        _lotes[_idSequence] = lote; // Adiciona o lote a lista de lotes da factory
         lotesDoFabricante[msg.sender].push(lote); // Adiciona o lote a lista do fabricante
 
-        emit LoteCreated(_idSequence, msg.sender, lote);
+        emit LoteCriado(_idSequence, msg.sender, lote);
     }
 
     function delLote(uint256 id_) external onlyFabricante {
         require(id_ > 0, "ID do lote nao pode ser zero");
-        require(lotes[id_] != address(0), "Lote nao esta cadastrado");
+        address lote = _lotes[id_];
+        require(lote != address(0), "Lote nao esta cadastrado");
 
-        delete lotes[id_];
+        address fabricanteDoLote = LoteSuprimento(lote).fabricante();
+        require(
+            isAdmin[msg.sender] || fabricanteDoLote == msg.sender,
+            "Apenas administradores e o fabricante do lote podem deleta-lo"
+        );
+
+        // Remove tbm da lista do fabricante
+        address[] storage lista = lotesDoFabricante[fabricanteDoLote];
+        for (uint256 i = 0; i < lista.length; i++) {
+            if (lista[i] == lote) {
+                lista[i] = lista[lista.length - 1];
+                lista.pop();
+                break;
+            }
+        }
+
+        delete _lotes[id_];
         _totalLotes--;
+
+        emit LoteDeletado(id_, fabricanteDoLote, lote);
     }
 
-    function getTotalLotes() external onlyFabricante view returns (uint256) {
+    function getTotalLotes() external view returns (uint256) {
         return _totalLotes;
     }
 
-    function getLote(uint256 id_) external onlyFabricante view returns (address) {
+    function getLote(uint256 id_) external view returns (address lote) {
         require(id_ > 0, "ID do lote nao pode ser zero");
 
-        return lotes[id_];
+        lote = _lotes[id_];
+        require(lote != address(0), "Lote nao existe");
     }
 
     function getLotesDoFabricante(address fabricante_) external view returns (address[] memory) {
@@ -120,7 +152,7 @@ contract LoteFactory {
     }
 
     function getEstadoLote(uint256 id_) external view returns (LoteSuprimento.Estado estado, address custodiante) {
-        address lote = lotes[id_];
+        address lote = _lotes[id_];
         require(lote != address(0), "Lote nao existe");
 
         estado = LoteSuprimento(lote).estado();
