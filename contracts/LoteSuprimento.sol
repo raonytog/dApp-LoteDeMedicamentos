@@ -11,7 +11,7 @@ contract LoteSuprimento is Initializable {
         Fabricado,  // 0. estado inicial do lote
         Recolhido,  // 1. lote recolhido pela transportadora
         EmTransito, // 2. lote em transito pela transportadora
-        Entregue    // 3. lote entregue ao custodiante
+        Entregue    // 3. lote entregue ao destinatario
     }
 
     uint256 public id;
