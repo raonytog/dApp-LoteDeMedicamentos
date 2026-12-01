@@ -1,61 +1,49 @@
-// This is a script for deploying your contracts. You can adapt it to deploy
-// yours, or create new ones.
-
+const fs = require("fs");
 const path = require("path");
+const { ethers, network, artifacts } = require("hardhat");
 
 async function main() {
-  // This is just a convenience check
-  if (network.name === "hardhat") {
-    console.warn(
-      "You are trying to deploy a contract to the Hardhat Network, which" +
-        "gets automatically created and destroyed every time. Use the Hardhat" +
-        " option '--network localhost'"
-    );
-  }
-
-  // ethers is available in the global scope
   const [deployer] = await ethers.getSigners();
-  console.log(
-    "Deploying the contracts with the account:",
-    await deployer.getAddress()
-  );
+  console.log("Rede:", network.name);
+  console.log("Deployer (sera o administrador):", deployer.address);
 
-  console.log("Account balance:", (await deployer.getBalance()).toString());
+  const Factory = await ethers.getContractFactory("LoteFactory");
+  const factory = await Factory.deploy();
+  await factory.deployed();
+  const recibo = await factory.deployTransaction.wait();
+  const template = await factory.template();
 
-  const Token = await ethers.getContractFactory("LoteSuprimento");
-  const token = await Token.deploy();
-  await token.deployed();
+  const { chainId } = await ethers.provider.getNetwork();
+  console.log("LoteFactory:", factory.address);
+  console.log("Template LoteSuprimento:", template);
+  console.log("Bloco do deploy:", recibo.blockNumber, "| chainId:", chainId);
 
-  console.log("Token address:", token.address);
+  const dir = path.join(__dirname, "..", "frontend", "src", "contracts");
+  fs.mkdirSync(dir, { recursive: true });
 
-  // We also save the contract's artifacts and address in the frontend directory
-  saveFrontendFiles(token);
-}
-
-function saveFrontendFiles(token) {
-  const fs = require("fs");
-  const contractsDir = path.join(__dirname, "..", "frontend", "src", "contracts");
-
-  if (!fs.existsSync(contractsDir)) {
-    fs.mkdirSync(contractsDir);
+  // endereco por chainId
+  const arquivo = path.join(dir, "deployments.json");
+  let atual = {};
+  if (fs.existsSync(arquivo)) {
+    try { atual = JSON.parse(fs.readFileSync(arquivo, "utf8")); } catch (e) { atual = {}; }
   }
+  atual[String(chainId)] = {
+    address: factory.address,
+    deployBlock: recibo.blockNumber,
+    template,
+    rede: network.name,
+  };
+  fs.writeFileSync(arquivo, JSON.stringify(atual, null, 2));
 
-  fs.writeFileSync(
-    path.join(contractsDir, "contract-address.json"),
-    JSON.stringify({ Token: token.address }, undefined, 2)
-  );
-
-  const TokenArtifact = artifacts.readArtifactSync("LoteSuprimento");
-
-  fs.writeFileSync(
-    path.join(contractsDir, "Token.json"),
-    JSON.stringify(TokenArtifact, null, 2)
-  );
+  // ABIs usadas pelo front
+  for (const nome of ["LoteFactory", "LoteSuprimento"]) {
+    const art = await artifacts.readArtifact(nome);
+    fs.writeFileSync(path.join(dir, nome + ".json"), JSON.stringify(art, null, 2));
+  }
+  console.log("Enderecos e ABIs gravados em", dir);
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

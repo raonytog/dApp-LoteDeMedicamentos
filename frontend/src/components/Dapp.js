@@ -1,362 +1,390 @@
-import React from "react";
-
-// We'll use ethers to interact with the Ethereum network and our contract
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ethers } from "ethers";
 
-// We import the contract's artifacts and address here, as we are going to be
-// using them with ethers
-import TokenArtifact from "../contracts/Token.json";
-import contractAddress from "../contracts/contract-address.json";
+import FactoryArtifact from "../contracts/LoteFactory.json";
+import LoteArtifact from "../contracts/LoteSuprimento.json";
+import deployments from "../contracts/deployments.json";
 
-// All the logic of this dapp is contained in the Dapp component.
-// These other components are just presentational ones: they don't have any
-// logic. They just render HTML.
 import { NoWalletDetected } from "./NoWalletDetected";
 import { ConnectWallet } from "./ConnectWallet";
 import { Loading } from "./Loading";
-import { Transfer } from "./Transfer";
-import { TransactionErrorMessage } from "./TransactionErrorMessage";
-import { WaitingForTransactionMessage } from "./WaitingForTransactionMessage";
-import { NoTokensMessage } from "./NoTokensMessage";
 
-// This is the default id used by the Hardhat Network
-const HARDHAT_NETWORK_ID = '31337';
+const CHAIN_ID = 31337;
+const CHAIN_HEX = "0x" + CHAIN_ID.toString(16);
+const ESTADOS = ["Fabricado", "Recolhido", "Em trânsito", "Entregue"];
+const DIA = 86400;
 
-// This is an error code that indicates that the user canceled a transaction
-const ERROR_CODE_TX_REJECTED_BY_USER = 4001;
+const factoryIface = new ethers.utils.Interface(FactoryArtifact.abi);
+const loteIface = new ethers.utils.Interface(LoteArtifact.abi);
 
-// This component is in charge of doing these things:
-//   1. It connects to the user's wallet
-//   2. Initializes ethers and the Token contract
-//   3. Polls the user balance to keep it updated.
-//   4. Transfers tokens by sending transactions
-//   5. Renders the whole application
-//
-// Note that (3) and (4) are specific of this sample application, but they show
-// you how to keep your Dapp and contract's state in sync,  and how to send a
-// transaction.
-export class Dapp extends React.Component {
-  constructor(props) {
-    super(props);
+const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
+const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
+const errMsg = (e) =>
+  e?.reason || e?.error?.message || e?.data?.message || e?.message || String(e);
 
-    // We store multiple things in Dapp's state.
-    // You don't need to follow this pattern, but it's an useful example.
-    this.initialState = {
-      // The info of the token (i.e. It's Name and symbol)
-      tokenData: undefined,
-      // The user's address and balance
-      selectedAddress: undefined,
-      balance: undefined,
-      // The ID about transactions being sent, and any possible error with them
-      txBeingSent: undefined,
-      transactionError: undefined,
-      networkError: undefined,
-    };
+const toAddr = (v, campo) => {
+  const s = (v || "").trim();
+  if (!ethers.utils.isAddress(s))
+    throw new Error(`${campo}: endereço inválido (deve começar com 0x e ter 42 caracteres)`);
+  return s;
+};
 
-    this.state = this.initialState;
-  }
-
-  render() {
-    // Ethereum wallets inject the window.ethereum object. If it hasn't been
-    // injected, we instruct the user to install a wallet.
-    if (window.ethereum === undefined) {
-      return <NoWalletDetected />;
-    }
-
-    // The next thing we need to do, is to ask the user to connect their wallet.
-    // When the wallet gets connected, we are going to save the users's address
-    // in the component's state. So, if it hasn't been saved yet, we have
-    // to show the ConnectWallet component.
-    //
-    // Note that we pass it a callback that is going to be called when the user
-    // clicks a button. This callback just calls the _connectWallet method.
-    if (!this.state.selectedAddress) {
-      return (
-        <ConnectWallet 
-          connectWallet={() => this._connectWallet()} 
-          networkError={this.state.networkError}
-          dismiss={() => this._dismissNetworkError()}
-        />
-      );
-    }
-
-    // If the token data or the user's balance hasn't loaded yet, we show
-    // a loading component.
-    if (!this.state.tokenData || !this.state.balance) {
-      return <Loading />;
-    }
-
-    // If everything is loaded, we render the application.
-    return (
-      <div className="container p-4">
-        <div className="row">
-          <div className="col-12">
-            <h1>
-              {this.state.tokenData.name} ({this.state.tokenData.symbol})
-            </h1>
-            <p>
-              Welcome <b>{this.state.selectedAddress}</b>, you have{" "}
-              <b>
-                {this.state.balance.toString()} {this.state.tokenData.symbol}
-              </b>
-              .
-            </p>
-          </div>
-        </div>
-
-        <hr />
-
-        <div className="row">
-          <div className="col-12">
-            {/* 
-              Sending a transaction isn't an immediate action. You have to wait
-              for it to be mined.
-              If we are waiting for one, we show a message here.
-            */}
-            {this.state.txBeingSent && (
-              <WaitingForTransactionMessage txHash={this.state.txBeingSent} />
-            )}
-
-            {/* 
-              Sending a transaction can fail in multiple ways. 
-              If that happened, we show a message here.
-            */}
-            {this.state.transactionError && (
-              <TransactionErrorMessage
-                message={this._getRpcErrorMessage(this.state.transactionError)}
-                dismiss={() => this._dismissTransactionError()}
-              />
-            )}
-          </div>
-        </div>
-
-        <div className="row">
-          <div className="col-12">
-            {/*
-              If the user has no tokens, we don't show the Transfer form
-            */}
-            {this.state.balance.eq(0) && (
-              <NoTokensMessage selectedAddress={this.state.selectedAddress} />
-            )}
-
-            {/*
-              This component displays a form that the user can use to send a 
-              transaction and transfer some tokens.
-              The component doesn't have logic, it just calls the transferTokens
-              callback.
-            */}
-            {this.state.balance.gt(0) && (
-              <Transfer
-                transferTokens={(to, amount) =>
-                  this._transferTokens(to, amount)
-                }
-                tokenSymbol={this.state.tokenData.symbol}
-              />
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  componentWillUnmount() {
-    // We poll the user's balance, so we have to stop doing that when Dapp
-    // gets unmounted
-    this._stopPollingData();
-  }
-
-  async _connectWallet() {
-    // This method is run when the user clicks the Connect. It connects the
-    // dapp to the user's wallet, and initializes it.
-
-    // To connect to the user's wallet, we have to run this method.
-    // It returns a promise that will resolve to the user's address.
-    const [selectedAddress] = await window.ethereum.request({ method: 'eth_requestAccounts' });
-
-    // Once we have the address, we can initialize the application.
-
-    // First we check the network
-    this._checkNetwork();
-
-    this._initialize(selectedAddress);
-
-    // We reinitialize it whenever the user changes their account.
-    window.ethereum.on("accountsChanged", ([newAddress]) => {
-      this._stopPollingData();
-      // `accountsChanged` event can be triggered with an undefined newAddress.
-      // This happens when the user removes the Dapp from the "Connected
-      // list of sites allowed access to your addresses" (Metamask > Settings > Connections)
-      // To avoid errors, we reset the dapp state 
-      if (newAddress === undefined) {
-        return this._resetState();
-      }
-      
-      this._initialize(newAddress);
-    });
-  }
-
-  _initialize(userAddress) {
-    // This method initializes the dapp
-
-    // We first store the user's address in the component's state
-    this.setState({
-      selectedAddress: userAddress,
-    });
-
-    // Then, we initialize ethers, fetch the token's data, and start polling
-    // for the user's balance.
-
-    // Fetching the token data and the user's balance are specific to this
-    // sample project, but you can reuse the same initialization pattern.
-    this._initializeEthers();
-    this._getTokenData();
-    this._startPollingData();
-  }
-
-  async _initializeEthers() {
-    // We first initialize ethers by creating a provider using window.ethereum
-    this._provider = new ethers.providers.Web3Provider(window.ethereum);
-
-    // Then, we initialize the contract using that provider and the token's
-    // artifact. You can do this same thing with your contracts.
-    this._token = new ethers.Contract(
-      contractAddress.Token,
-      TokenArtifact.abi,
-      this._provider.getSigner(0)
-    );
-  }
-
-  // The next two methods are needed to start and stop polling data. While
-  // the data being polled here is specific to this example, you can use this
-  // pattern to read any data from your contracts.
-  //
-  // Note that if you don't need it to update in near real time, you probably
-  // don't need to poll it. If that's the case, you can just fetch it when you
-  // initialize the app, as we do with the token data.
-  _startPollingData() {
-    this._pollDataInterval = setInterval(() => this._updateBalance(), 1000);
-
-    // We run it once immediately so we don't have to wait for it
-    this._updateBalance();
-  }
-
-  _stopPollingData() {
-    clearInterval(this._pollDataInterval);
-    this._pollDataInterval = undefined;
-  }
-
-  // The next two methods just read from the contract and store the results
-  // in the component state.
-  async _getTokenData() {
-    const name = await this._token.name();
-    const symbol = await this._token.symbol();
-
-    this.setState({ tokenData: { name, symbol } });
-  }
-
-  async _updateBalance() {
-    const balance = await this._token.balanceOf(this.state.selectedAddress);
-    this.setState({ balance });
-  }
-
-  // This method sends an ethereum transaction to transfer tokens.
-  // While this action is specific to this application, it illustrates how to
-  // send a transaction.
-  async _transferTokens(to, amount) {
-    // Sending a transaction is a complex operation:
-    //   - The user can reject it
-    //   - It can fail before reaching the ethereum network (i.e. if the user
-    //     doesn't have ETH for paying for the tx's gas)
-    //   - It has to be mined, so it isn't immediately confirmed.
-    //     Note that some testing networks, like Hardhat Network, do mine
-    //     transactions immediately, but your dapp should be prepared for
-    //     other networks.
-    //   - It can fail once mined.
-    //
-    // This method handles all of those things, so keep reading to learn how to
-    // do it.
-
-    try {
-      // If a transaction fails, we save that error in the component's state.
-      // We only save one such error, so before sending a second transaction, we
-      // clear it.
-      this._dismissTransactionError();
-
-      // We send the transaction, and save its hash in the Dapp's state. This
-      // way we can indicate that we are waiting for it to be mined.
-      const tx = await this._token.transfer(to, amount);
-      this.setState({ txBeingSent: tx.hash });
-
-      // We use .wait() to wait for the transaction to be mined. This method
-      // returns the transaction's receipt.
-      const receipt = await tx.wait();
-
-      // The receipt, contains a status flag, which is 0 to indicate an error.
-      if (receipt.status === 0) {
-        // We can't know the exact error that made the transaction fail when it
-        // was mined, so we throw this generic one.
-        throw new Error("Transaction failed");
-      }
-
-      // If we got here, the transaction was successful, so you may want to
-      // update your state. Here, we update the user's balance.
-      await this._updateBalance();
-    } catch (error) {
-      // We check the error code to see if this error was produced because the
-      // user rejected a tx. If that's the case, we do nothing.
-      if (error.code === ERROR_CODE_TX_REJECTED_BY_USER) {
-        return;
-      }
-
-      // Other errors are logged and stored in the Dapp's state. This is used to
-      // show them to the user, and for debugging.
-      console.error(error);
-      this.setState({ transactionError: error });
-    } finally {
-      // If we leave the try/catch, we aren't sending a tx anymore, so we clear
-      // this part of the state.
-      this.setState({ txBeingSent: undefined });
-    }
-  }
-
-  // This method just clears part of the state.
-  _dismissTransactionError() {
-    this.setState({ transactionError: undefined });
-  }
-
-  // This method just clears part of the state.
-  _dismissNetworkError() {
-    this.setState({ networkError: undefined });
-  }
-
-  // This is an utility method that turns an RPC error into a human readable
-  // message.
-  _getRpcErrorMessage(error) {
-    if (error.data) {
-      return error.data.message;
-    }
-
-    return error.message;
-  }
-
-  // This method resets the state
-  _resetState() {
-    this.setState(this.initialState);
-  }
-
-  async _switchChain() {
-    const chainIdHex = `0x${HARDHAT_NETWORK_ID.toString(16)}`
+async function ensureNetwork() {
+  const cid = await window.ethereum.request({ method: "eth_chainId" });
+  if (parseInt(cid, 16) === CHAIN_ID) return;
+  try {
     await window.ethereum.request({
       method: "wallet_switchEthereumChain",
-      params: [{ chainId: chainIdHex }],
+      params: [{ chainId: CHAIN_HEX }],
     });
-    await this._initialize(this.state.selectedAddress);
+  } catch (err) {
+    if (err.code !== 4902) throw err;
+    await window.ethereum.request({
+      method: "wallet_addEthereumChain",
+      params: [{
+        chainId: CHAIN_HEX,
+        chainName: "Hardhat Localhost",
+        rpcUrls: ["http://127.0.0.1:8545"],
+        nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
+      }],
+    });
   }
+}
 
-  // This method checks if the selected network is Localhost:8545
-  _checkNetwork() {
-    if (window.ethereum.networkVersion !== HARDHAT_NETWORK_ID) {
-      this._switchChain();
+function describeLog(log, factoryAddr) {
+  try {
+    if (same(log.address, factoryAddr)) {
+      const p = factoryIface.parseLog(log);
+      const a = p.args;
+      switch (p.name) {
+        case "LoteCriado": return `Lote #${a.id} criado por ${short(a.fabricante)}`;
+        case "LoteDeletado": return `Lote #${a.id} deletado`;
+        case "FabricanteAdicionado": return `Fabricante "${a.codenome}" adicionado (${short(a.fabricante)})`;
+        case "FabricanteRemovido": return `Fabricante "${a.codenome}" removido`;
+        case "AdministradorAdicionado": return `Administrador "${a.codenome}" adicionado (${short(a.admin)})`;
+        default: return p.name;
+      }
     }
+    const p = loteIface.parseLog(log);
+    const a = p.args;
+    if (p.name === "EstadoAlterado")
+      return `Lote ${short(log.address)}: ${ESTADOS[a.anterior]} → ${ESTADOS[a.novo]} (por ${short(a.por)})`;
+    if (p.name === "CustodiaTransferida")
+      return `Lote ${short(log.address)}: custódia ${short(a.de)} → ${short(a.para)}`;
+    return p.name;
+  } catch (e) {
+    return null;
   }
+}
+
+function ValidadeBadge({ ts }) {
+  const dias = Math.floor((ts - Date.now() / 1000) / DIA);
+  if (dias < 0) return <span className="badge badge-danger">vencido</span>;
+  if (dias <= 30) return <span className="badge badge-warning">vence em {dias}d</span>;
+  return <span className="badge badge-success">{new Date(ts * 1000).toLocaleDateString()}</span>;
+}
+
+function LoteCard({ l, me, custody, canDelete, onTransfer, onAvancar, onDelete }) {
+  const [novo, setNovo] = useState("");
+  const entregue = l.estado === 3;
+  return (
+    <div className="card mb-3">
+      <div className="card-body">
+        <h5 className="card-title">
+          #{l.id} {l.nome} <span className="badge badge-info">{ESTADOS[l.estado]}</span>{" "}
+          <ValidadeBadge ts={l.validade} /> {l.privacidade && <span className="badge badge-secondary">privado</span>}
+        </h5>
+        <p className="mb-1">Quantidade: <b>{l.qtd}</b> | Endereço: <small>{l.addr}</small></p>
+        <p className="mb-1">Fabricante: {short(l.fabricante)} | Custodiante: <b>{short(l.custodiante)}</b>{same(l.custodiante, me) && " (você)"} | Destinatário: {short(l.destinatario)}</p>
+        <p className="mb-2"><small>Hash da bula: {l.hash}</small></p>
+        {custody && same(l.custodiante, me) && !entregue && (
+          <div className="form-inline mb-2">
+            <input className="form-control mr-2" style={{ width: 380 }} placeholder="Novo custodiante (0x…)" value={novo} onChange={(e) => setNovo(e.target.value)} />
+            <button className="btn btn-outline-primary mr-2" onClick={() => onTransfer(l, novo)}>Transferir custódia</button>
+            <button className="btn btn-primary" onClick={() => onAvancar(l)}>Avançar estado</button>
+          </div>
+        )}
+        {canDelete && <button className="btn btn-sm btn-outline-danger" onClick={() => onDelete(l)}>Deletar lote</button>}
+      </div>
+    </div>
+  );
+}
+
+const Field = ({ label, children }) => (
+  <div className="form-group"><label className="mb-1">{label}</label>{children}</div>
+);
+
+export function Dapp() {
+  const [account, setAccount] = useState();
+  const [ready, setReady] = useState(false);
+  const [err, setErr] = useState();
+  const [msg, setMsg] = useState();
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState("consulta");
+  const [roles, setRoles] = useState({ admin: false, fabricante: false });
+  const [lotes, setLotes] = useState([]);
+  const [feed, setFeed] = useState([]);
+  const [busca, setBusca] = useState("");
+  const api = useRef({});
+  const accRef = useRef();
+  const seen = useRef(new Set());
+
+  const [fNovo, setFNovo] = useState({ cust: "", qtd: "", nome: "", bula: "", validade: "", privado: false, dest: "" });
+  const [aAdm, setAAdm] = useState({ addr: "", nome: "" });
+  const [aFab, setAFab] = useState({ addr: "", nome: "" });
+  const [aDel, setADel] = useState("");
+
+  const refresh = useCallback(async () => {
+    const { factory, provider } = api.current;
+    const me = accRef.current;
+    if (!factory || !me) return;
+    const [admin, fabricante, seq] = await Promise.all([
+      factory.isAdmin(me), factory.isFabricante(me), factory._idSequence(),
+    ]);
+    setRoles({ admin, fabricante });
+    const out = [];
+    for (let i = 1; i <= seq.toNumber(); i++) {
+      let addr;
+      try { addr = await factory.getLote(i); } catch (e) { continue; } // deletado
+      const c = new ethers.Contract(addr, LoteArtifact.abi, provider);
+      const [estado, fab, cust, qtd, nome, val, priv, dest, hash] = await Promise.all([
+        c.estado(), c.fabricante(), c.custodiante(), c.qtdSuprimentos(), c.nomeSuprimento(),
+        c.dataValidade(), c.privacidade(), c.destinatario(), c.hashMedicamento(),
+      ]);
+      out.push({
+        id: i, addr, estado, fabricante: fab, custodiante: cust, qtd: qtd.toString(),
+        nome: ethers.utils.parseBytes32String(nome), validade: val.toNumber(),
+        privacidade: priv, destinatario: dest, hash,
+      });
+    }
+    setLotes(out);
+  }, []);
+
+  const addLog = useCallback((log) => {
+    const key = `${log.blockNumber}-${log.logIndex}`;
+    if (seen.current.has(key)) return;
+    const text = describeLog(log, api.current.deploy.address);
+    if (!text) return;
+    seen.current.add(key);
+    setFeed((f) => [{ key, text, bloco: log.blockNumber, idx: log.logIndex }, ...f]
+      .sort((a, b) => b.bloco - a.bloco || b.idx - a.idx));
+  }, []);
+
+  const connect = async () => {
+    try {
+      setErr();
+      const [addr] = await window.ethereum.request({ method: "eth_requestAccounts" });
+      await ensureNetwork();
+      accRef.current = addr;
+      setAccount(addr);
+    } catch (e) { setErr(errMsg(e)); }
+  };
+
+  // eventos da MetaMask
+  useEffect(() => {
+    if (!window.ethereum) return;
+    const onAcc = ([a]) => {
+      if (!a) { setAccount(undefined); setReady(false); return; }
+      accRef.current = a; setAccount(a); setReady(false);
+    };
+    const onChain = () => window.location.reload();
+    window.ethereum.on("accountsChanged", onAcc);
+    window.ethereum.on("chainChanged", onChain);
+    return () => {
+      window.ethereum.removeListener("accountsChanged", onAcc);
+      window.ethereum.removeListener("chainChanged", onChain);
+    };
+  }, []);
+
+  // inicializa contrato, histórico e eventos ao vivo
+  useEffect(() => {
+    if (!account) return;
+    let provider, filters = [];
+    (async () => {
+      try {
+        const deploy = deployments[String(CHAIN_ID)];
+        if (!deploy) throw new Error("Sem deploy para a chain 31337. Rode o deploy.js.");
+        provider = new ethers.providers.Web3Provider(window.ethereum);
+        provider.pollingInterval = 1000;
+        if ((await provider.getCode(deploy.address)) === "0x")
+          throw new Error("Nenhum contrato em " + deploy.address + ". Rode o deploy.js de novo e recarregue.");
+        const factory = new ethers.Contract(deploy.address, FactoryArtifact.abi, provider.getSigner(account));
+        api.current = { provider, factory, deploy };
+
+        await refresh();
+
+        const fFactory = { address: deploy.address };
+        const fLotes = { topics: [[loteIface.getEventTopic("EstadoAlterado"), loteIface.getEventTopic("CustodiaTransferida")]] };
+        filters = [fFactory, fLotes];
+
+        for (const f of filters) {
+          const past = await provider.getLogs({ ...f, fromBlock: deploy.deployBlock, toBlock: "latest" });
+          past.forEach(addLog);
+          provider.on(f, (log) => { addLog(log); refresh().catch(() => {}); });
+        }
+        setReady(true);
+      } catch (e) { console.error(e); setErr(errMsg(e)); setAccount(undefined); }
+    })();
+    return () => { if (provider) filters.forEach((f) => provider.off(f)); };
+  }, [account, refresh, addLog]);
+
+  const logout = async () => {
+    try {
+      // revoga a permissão no MetaMask para ele pedir a conta de novo no próximo login
+      await window.ethereum.request({
+        method: "wallet_revokePermissions",
+        params: [{ eth_accounts: {} }],
+      });
+    } catch (e) { /* carteira sem suporte: só limpa o estado do app */ }
+    accRef.current = undefined;
+    api.current = {};
+    seen.current = new Set();
+    setAccount(undefined); setReady(false); setErr();
+    setLotes([]); setFeed([]); setMsg(); setTab("consulta");
+    setRoles({ admin: false, fabricante: false });
+  };
+
+  const send = async (fn, ok) => {
+    setBusy(true); setMsg();
+    try {
+      const tx = await fn();
+      await tx.wait();
+      setMsg({ ok: true, t: ok });
+      await refresh();
+    } catch (e) { console.error(e); setMsg({ ok: false, t: errMsg(e) }); }
+    finally { setBusy(false); }
+  };
+
+  const factory = () => api.current.factory;
+  const loteW = (l) => new ethers.Contract(l.addr, LoteArtifact.abi, api.current.provider.getSigner(account));
+
+  const criarLote = () => {
+    const f = fNovo;
+    return send(() => factory().addLote(
+      f.cust.trim() ? toAddr(f.cust, "Custodiante") : account, f.qtd, ethers.utils.id(f.bula || ""),
+      ethers.utils.formatBytes32String(f.nome),
+      Math.floor(new Date(f.validade + "T23:59:59").getTime() / 1000), f.privado, toAddr(f.dest, "Destinatário"),
+    ), "Lote criado");
+  };
+
+  if (window.ethereum === undefined) return <NoWalletDetected />;
+  if (!account || err) {
+    return <ConnectWallet connectWallet={connect} networkError={err} dismiss={() => setErr()} />;
+  }
+  if (!ready) return <Loading />;
+
+  const me = account;
+  const visivel = (l) => !l.privacidade || roles.admin || [l.fabricante, l.custodiante, l.destinatario].some((a) => same(a, me));
+  const visiveis = lotes.filter(visivel);
+  const minhaCadeia = lotes.filter((l) => same(l.custodiante, me) || same(l.destinatario, me));
+  const meusLotes = lotes.filter((l) => roles.admin || same(l.fabricante, me));
+  const alertas = lotes.filter((l) => (same(l.fabricante, me) || same(l.custodiante, me)) && l.estado !== 3 && l.validade - Date.now() / 1000 <= 30 * DIA);
+
+  const tabs = [["consulta", "Consulta"], ["cadeia", "Minha cadeia"]];
+  if (roles.admin || roles.fabricante) tabs.push(["fabricante", "Fabricante"]);
+  if (roles.admin) tabs.push(["admin", "Admin"]);
+  tabs.push(["eventos", "Eventos"]);
+
+  const input = (obj, set, k, ph, type = "text") => (
+    <input className="form-control" type={type} placeholder={ph} value={obj[k]} onChange={(e) => set({ ...obj, [k]: e.target.value })} />
+  );
+
+  return (
+    <div className="container p-4">
+      <h2>Lotes de suprimento</h2>
+      <p>
+        <small>Conta <b>{me}</b> | {roles.admin ? "Administrador" : roles.fabricante ? "Fabricante" : "Usuário"}</small>{" "}
+        <button className="btn btn-sm btn-outline-secondary ml-2" onClick={logout}>Sair</button>
+      </p>
+
+      {alertas.map((l) => (
+        <div key={l.id} className="alert alert-warning py-2">Lote #{l.id} ({l.nome}): {l.validade < Date.now() / 1000 ? "VENCIDO" : "validade em menos de 30 dias"}</div>
+      ))}
+      {msg && <div className={"alert " + (msg.ok ? "alert-success" : "alert-danger")}>{msg.t}</div>}
+
+      <ul className="nav nav-tabs mb-3">
+        {tabs.map(([k, t]) => (
+          <li className="nav-item" key={k}>
+            <button className={"nav-link" + (tab === k ? " active" : "")} onClick={() => setTab(k)}>{t}</button>
+          </li>
+        ))}
+      </ul>
+      {busy && <p>Aguardando transação…</p>}
+
+      {tab === "consulta" && (
+        <>
+          <input className="form-control mb-3" placeholder="Filtrar por ID do lote" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          {visiveis.filter((l) => !busca || String(l.id) === busca.trim()).map((l) => <LoteCard key={l.id} l={l} me={me} />)}
+          {visiveis.length === 0 && <p>Nenhum lote visível.</p>}
+        </>
+      )}
+
+      {tab === "cadeia" && (
+        <>
+          {minhaCadeia.map((l) => (
+            <LoteCard key={l.id} l={l} me={me} custody
+              onTransfer={(x, to) => send(() => loteW(x).transferirCustodia(toAddr(to, "Novo custodiante")), "Custódia transferida")}
+              onAvancar={(x) => send(() => loteW(x).alterarEstado(), "Estado alterado")} />
+          ))}
+          {minhaCadeia.length === 0 && <p>Você não é custodiante nem destinatário de nenhum lote.</p>}
+        </>
+      )}
+
+      {tab === "fabricante" && (
+        <>
+          <h5>Novo lote</h5>
+          <div className="row">
+            <div className="col-md-6"><Field label="Custodiante inicial (vazio = você)">{input(fNovo, setFNovo, "cust", "0x…")}</Field></div>
+            <div className="col-md-6"><Field label="Destinatário">{input(fNovo, setFNovo, "dest", "0x…")}</Field></div>
+            <div className="col-md-4"><Field label="Nome (até 31 caracteres)">{input(fNovo, setFNovo, "nome", "Dipirona 500mg")}</Field></div>
+            <div className="col-md-4"><Field label="Quantidade">{input(fNovo, setFNovo, "qtd", "100", "number")}</Field></div>
+            <div className="col-md-4"><Field label="Validade">{input(fNovo, setFNovo, "validade", "", "date")}</Field></div>
+            <div className="col-12"><Field label="Bula (o texto vira o hash gravado na chain)">
+              <textarea className="form-control" rows={2} value={fNovo.bula} onChange={(e) => setFNovo({ ...fNovo, bula: e.target.value })} />
+            </Field></div>
+          </div>
+          <div className="form-check mb-3">
+            <input id="priv" type="checkbox" className="form-check-input" checked={fNovo.privado} onChange={(e) => setFNovo({ ...fNovo, privado: e.target.checked })} />
+            <label htmlFor="priv" className="form-check-label">Lote privado</label>
+          </div>
+          <button className="btn btn-primary mb-4" disabled={busy} onClick={criarLote}>Criar lote</button>
+
+          <h5>{roles.admin ? "Todos os lotes" : "Meus lotes"}</h5>
+          {meusLotes.map((l) => (
+            <LoteCard key={l.id} l={l} me={me} canDelete
+              onDelete={(x) => send(() => factory().delLote(x.id), "Lote deletado")} />
+          ))}
+        </>
+      )}
+
+      {tab === "admin" && (
+        <>
+          <h5>Adicionar fabricante</h5>
+          <div className="form-inline mb-4">
+            <div className="mr-2">{input(aFab, setAFab, "addr", "Endereço 0x…")}</div>
+            <div className="mr-2">{input(aFab, setAFab, "nome", "Codenome")}</div>
+            <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addFabricante(toAddr(aFab.addr, "Endereço"), aFab.nome), "Fabricante adicionado")}>Adicionar</button>
+          </div>
+          <h5>Remover fabricante (pelo codenome)</h5>
+          <div className="form-inline mb-4">
+            <div className="mr-2"><input className="form-control" placeholder="Codenome" value={aDel} onChange={(e) => setADel(e.target.value)} /></div>
+            <button className="btn btn-outline-danger" disabled={busy} onClick={() => send(() => factory().delFabricante(aDel), "Fabricante removido")}>Remover</button>
+          </div>
+          <h5>Adicionar administrador</h5>
+          <div className="form-inline">
+            <div className="mr-2">{input(aAdm, setAAdm, "addr", "Endereço 0x…")}</div>
+            <div className="mr-2">{input(aAdm, setAAdm, "nome", "Codenome")}</div>
+            <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addAdministrador(toAddr(aAdm.addr, "Endereço"), aAdm.nome), "Administrador adicionado")}>Adicionar</button>
+          </div>
+        </>
+      )}
+
+      {tab === "eventos" && (
+        <ul className="list-group">
+          {feed.map((f) => <li key={f.key} className="list-group-item py-2"><small className="text-muted">bloco {f.bloco}</small> {f.text}</li>)}
+          {feed.length === 0 && <li className="list-group-item">Sem eventos.</li>}
+        </ul>
+      )}
+    </div>
+  );
 }
