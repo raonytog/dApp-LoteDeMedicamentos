@@ -128,6 +128,7 @@ export function Dapp() {
   const api = useRef({});
   const accRef = useRef();
   const seen = useRef(new Set());
+  const refreshSeq = useRef(0);
 
   const [fNovo, setFNovo] = useState({ cust: "", qtd: "", nome: "", bula: "", validade: "", privado: false, dest: "" });
   const [aAdm, setAAdm] = useState({ addr: "", nome: "" });
@@ -138,14 +139,18 @@ export function Dapp() {
     const { factory, provider } = api.current;
     const me = accRef.current;
     if (!factory || !me) return;
+    const mySeq = ++refreshSeq.current;
     const [admin, fabricante, seq] = await Promise.all([
       factory.isAdmin(me), factory.isFabricante(me), factory._idSequence(),
     ]);
-    setRoles({ admin, fabricante });
     const out = [];
     for (let i = 1; i <= seq.toNumber(); i++) {
       let addr;
-      try { addr = await factory.getLote(i); } catch (e) { continue; } // deletado
+      try { addr = await factory.getLote(i); }
+      catch (e) {
+        if (e.code !== "CALL_EXCEPTION" && !/revert/i.test(errMsg(e))) throw e; // erro real de rede
+        continue; // lote deletado
+      }
       const c = new ethers.Contract(addr, LoteArtifact.abi, provider);
       const [estado, fab, cust, qtd, nome, val, priv, dest, hash] = await Promise.all([
         c.estado(), c.fabricante(), c.custodiante(), c.qtdSuprimentos(), c.nomeSuprimento(),
@@ -157,6 +162,8 @@ export function Dapp() {
         privacidade: priv, destinatario: dest, hash,
       });
     }
+    if (mySeq !== refreshSeq.current) return; // chegou um refresh mais novo
+    setRoles({ admin, fabricante });
     setLotes(out);
   }, []);
 
@@ -263,7 +270,7 @@ export function Dapp() {
     return send(() => factory().addLote(
       f.cust.trim() ? toAddr(f.cust, "Custodiante") : account, f.qtd, ethers.utils.id(f.bula || ""),
       ethers.utils.formatBytes32String(f.nome),
-      Math.floor(new Date(f.validade + "T23:59:59").getTime() / 1000), f.privado, toAddr(f.dest, "Destinatário"),
+      Math.floor(new Date(f.validade + "T23:59:59").getTime() / 1000), f.privado, toAddr(f.dest, "Destinatário")
     ), "Lote criado");
   };
 
@@ -274,11 +281,11 @@ export function Dapp() {
   if (!ready) return <Loading />;
 
   const me = account;
-  const visivel = (l) => !l.privacidade || roles.admin || [l.fabricante, l.custodiante, l.destinatario].some((a) => same(a, me));
+  const visivel = (l) => !l.privacidade || same(l.custodiante, me) || same(l.destinatario, me);
   const visiveis = lotes.filter(visivel);
   const minhaCadeia = lotes.filter((l) => same(l.custodiante, me) || same(l.destinatario, me));
-  const meusLotes = lotes.filter((l) => roles.admin || same(l.fabricante, me));
-  const alertas = lotes.filter((l) => (same(l.fabricante, me) || same(l.custodiante, me)) && l.estado !== 3 && l.validade - Date.now() / 1000 <= 30 * DIA);
+  const meusLotes = lotes.filter((l) => visivel(l) && (roles.admin || same(l.fabricante, me)));
+  const alertas = lotes.filter((l) => visivel(l) && (same(l.fabricante, me) || same(l.custodiante, me)) && l.estado !== 3 && l.validade - Date.now() / 1000 <= 30 * DIA);
 
   const tabs = [["consulta", "Consulta"], ["cadeia", "Minha cadeia"]];
   if (roles.admin || roles.fabricante) tabs.push(["fabricante", "Fabricante"]);
