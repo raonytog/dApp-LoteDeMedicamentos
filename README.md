@@ -37,3 +37,6 @@
 * Evento: sinalizar data de validade.
 * Histórico de como o medicamento estava durante o processo de entrega do medicamento (temperatura). Da para inserir evento no meio.
 * Tirar struct Bula e adicionar apenas o hash de alguma especie de item que registre a bula.
+
+## Estados
+Alterar troca de estado. Apenas o estado "Em trânsito" será manual. Será possível transferir a custódia apenas no estado "Em trânsito".
