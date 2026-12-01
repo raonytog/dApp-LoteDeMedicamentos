@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ethers } from "ethers";
 
 import FactoryArtifact from "../contracts/LoteFactory.json";
@@ -51,31 +51,41 @@ async function ensureNetwork() {
   }
 }
 
-function describeLog(log, factoryAddr) {
+function parseEv(log, factoryAddr) {
   try {
-    if (same(log.address, factoryAddr)) {
-      const p = factoryIface.parseLog(log);
-      const a = p.args;
-      switch (p.name) {
-        case "LoteCriado": return `Lote #${a.id} criado por ${short(a.fabricante)}`;
-        case "LoteDeletado": return `Lote #${a.id} deletado`;
-        case "FabricanteAdicionado": return `Fabricante "${a.codenome}" adicionado (${short(a.fabricante)})`;
-        case "FabricanteRemovido": return `Fabricante "${a.codenome}" removido`;
-        case "AdministradorAdicionado": return `Administrador "${a.codenome}" adicionado (${short(a.admin)})`;
-        default: return p.name;
-      }
-    }
-    const p = loteIface.parseLog(log);
-    const a = p.args;
-    if (p.name === "EstadoAlterado")
-      return `Lote ${short(log.address)}: ${ESTADOS[a.anterior]} → ${ESTADOS[a.novo]} (por ${short(a.por)})`;
-    if (p.name === "CustodiaTransferida")
-      return `Lote ${short(log.address)}: custódia ${short(a.de)} → ${short(a.para)}`;
-    return p.name;
+    const isF = same(log.address, factoryAddr);
+    const p = (isF ? factoryIface : loteIface).parseLog(log);
+    return { src: isF ? "factory" : "lote", name: p.name, args: p.args, address: log.address };
   } catch (e) {
     return null;
   }
 }
+
+function describeEv(ev, nome, loteRef) {
+  const a = ev.args;
+  switch (ev.name) {
+    case "LoteCriado": return `Lote #${a.id} criado por ${nome(a.fabricante)}`;
+    case "LoteDeletado": return `Lote #${a.id} deletado`;
+    case "FabricanteAdicionado": return `Fabricante "${a.codenome}" adicionado (${short(a.fabricante)})`;
+    case "FabricanteRemovido": return `Fabricante "${a.codenome}" removido`;
+    case "AdministradorAdicionado": return `Administrador "${a.codenome}" adicionado (${short(a.admin)})`;
+    case "EstadoAlterado": return `Lote ${loteRef(ev.address)}: ${ESTADOS[a.anterior]} → ${ESTADOS[a.novo]} (por ${nome(a.por)})`;
+    case "CustodiaTransferida": return `Lote ${loteRef(ev.address)}: custódia ${nome(a.de)} → ${nome(a.para)}`;
+    default: return ev.name;
+  }
+}
+
+function describeHist(ev, nome) {
+  const a = ev.args;
+  if (ev.name === "LoteCriado") return `Lote criado por ${nome(a.fabricante)}`;
+  if (ev.name === "EstadoAlterado") return `Estado: ${ESTADOS[a.anterior]} → ${ESTADOS[a.novo]} (por ${nome(a.por)})`;
+  if (ev.name === "CustodiaTransferida") return `Custódia transferida de ${nome(a.de)} para ${nome(a.para)}`;
+  return ev.name;
+}
+
+const histDe = (f, l) =>
+  (f.ev.src === "lote" && same(f.ev.address, l.addr)) ||
+  (f.ev.name === "LoteCriado" && same(f.ev.args.lote, l.addr));
 
 function ValidadeBadge({ ts }) {
   const dias = Math.floor((ts - Date.now() / 1000) / DIA);
@@ -84,8 +94,9 @@ function ValidadeBadge({ ts }) {
   return <span className="badge badge-success">{new Date(ts * 1000).toLocaleDateString()}</span>;
 }
 
-function LoteCard({ l, me, custody, canDelete, onTransfer, onAvancar, onDelete }) {
+function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAvancar, onDelete }) {
   const [novo, setNovo] = useState("");
+  const nm = nome || short;
   const entregue = l.estado === 3;
   return (
     <div className="card mb-3">
@@ -95,7 +106,7 @@ function LoteCard({ l, me, custody, canDelete, onTransfer, onAvancar, onDelete }
           <ValidadeBadge ts={l.validade} /> {l.privacidade && <span className="badge badge-secondary">privado</span>}
         </h5>
         <p className="mb-1">Quantidade: <b>{l.qtd}</b> | Endereço: <small>{l.addr}</small></p>
-        <p className="mb-1">Fabricante: {short(l.fabricante)} | Custodiante: <b>{short(l.custodiante)}</b>{same(l.custodiante, me) && " (você)"} | Destinatário: {short(l.destinatario)}</p>
+        <p className="mb-1">Fabricante: {nm(l.fabricante)} | Custodiante: <b>{nm(l.custodiante)}</b>{same(l.custodiante, me) && " (você)"} | Destinatário: {nm(l.destinatario)}</p>
         <p className="mb-2"><small>Hash da bula: {l.hash}</small></p>
         {custody && same(l.custodiante, me) && !entregue && (
           <div className="form-inline mb-2">
@@ -104,6 +115,7 @@ function LoteCard({ l, me, custody, canDelete, onTransfer, onAvancar, onDelete }
             <button className="btn btn-primary" onClick={() => onAvancar(l)}>Avançar estado</button>
           </div>
         )}
+        {onSelect && <button className="btn btn-sm btn-outline-info mr-2" onClick={() => onSelect(l)}>Ver histórico</button>}
         {canDelete && <button className="btn btn-sm btn-outline-danger" onClick={() => onDelete(l)}>Deletar lote</button>}
       </div>
     </div>
@@ -125,6 +137,8 @@ export function Dapp() {
   const [lotes, setLotes] = useState([]);
   const [feed, setFeed] = useState([]);
   const [busca, setBusca] = useState("");
+  const [sel, setSel] = useState();
+  const [tsCache, setTsCache] = useState({});
   const api = useRef({});
   const accRef = useRef();
   const seen = useRef(new Set());
@@ -134,6 +148,28 @@ export function Dapp() {
   const [aAdm, setAAdm] = useState({ addr: "", nome: "" });
   const [aFab, setAFab] = useState({ addr: "", nome: "" });
   const [aDel, setADel] = useState("");
+
+  // codenomes de administradores/fabricantes, vindos dos eventos da Factory
+  const { names, cadastros } = useMemo(() => {
+    const asc = [...feed].sort((a, b) => a.bloco - b.bloco || a.idx - b.idx);
+    const names = {}, cad = {};
+    for (const { ev } of asc) {
+      const a = ev.args;
+      if (ev.name === "AdministradorAdicionado") {
+        const k = a.admin.toLowerCase();
+        names[k] = names[k] || a.codenome;
+        cad["a" + k] = { papel: "Administrador", cod: a.codenome, addr: a.admin, ativo: true };
+      } else if (ev.name === "FabricanteAdicionado") {
+        const k = a.fabricante.toLowerCase();
+        names[k] = names[k] || a.codenome;
+        cad["f" + k] = { papel: "Fabricante", cod: a.codenome, addr: a.fabricante, ativo: true };
+      } else if (ev.name === "FabricanteRemovido") {
+        const c = cad["f" + a.fabricante.toLowerCase()];
+        if (c) c.ativo = false;
+      }
+    }
+    return { names, cadastros: Object.values(cad) };
+  }, [feed]);
 
   const refresh = useCallback(async () => {
     const { factory, provider } = api.current;
@@ -170,10 +206,10 @@ export function Dapp() {
   const addLog = useCallback((log) => {
     const key = `${log.blockNumber}-${log.logIndex}`;
     if (seen.current.has(key)) return;
-    const text = describeLog(log, api.current.deploy.address);
-    if (!text) return;
+    const ev = parseEv(log, api.current.deploy.address);
+    if (!ev) return;
     seen.current.add(key);
-    setFeed((f) => [{ key, text, bloco: log.blockNumber, idx: log.logIndex }, ...f]
+    setFeed((f) => [{ key, ev, bloco: log.blockNumber, idx: log.logIndex }, ...f]
       .sort((a, b) => b.bloco - a.bloco || b.idx - a.idx));
   }, []);
 
@@ -235,6 +271,18 @@ export function Dapp() {
     return () => { if (provider) filters.forEach((f) => provider.off(f)); };
   }, [account, refresh, addLog]);
 
+  useEffect(() => {
+    const l = lotes.find((x) => x.id === sel);
+    if (!l || !api.current.provider) return;
+    const blocos = [...new Set(feed.filter((f) => histDe(f, l)).map((f) => f.bloco))].filter((b) => tsCache[b] === undefined);
+    if (!blocos.length) return;
+    let off = false;
+    Promise.all(blocos.map(async (b) => [b, (await api.current.provider.getBlock(b)).timestamp]))
+      .then((es) => { if (!off) setTsCache((c) => ({ ...c, ...Object.fromEntries(es) })); })
+      .catch(() => {});
+    return () => { off = true; };
+  }, [sel, feed, lotes, tsCache]);
+
   const logout = async () => {
     try {
       // revoga a permissão no MetaMask para ele pedir a conta de novo no próximo login
@@ -247,7 +295,7 @@ export function Dapp() {
     api.current = {};
     seen.current = new Set();
     setAccount(undefined); setReady(false); setErr();
-    setLotes([]); setFeed([]); setMsg(); setTab("consulta");
+    setLotes([]); setFeed([]); setMsg(); setTab("consulta"); setSel();
     setRoles({ admin: false, fabricante: false });
   };
 
@@ -287,6 +335,25 @@ export function Dapp() {
   const meusLotes = lotes.filter((l) => visivel(l) && (roles.admin || same(l.fabricante, me)));
   const alertas = lotes.filter((l) => visivel(l) && (same(l.fabricante, me) || same(l.custodiante, me)) && l.estado !== 3 && l.validade - Date.now() / 1000 <= 30 * DIA);
 
+  const nome = (a) => {
+    const c = names[(a || "").toLowerCase()];
+    return c ? `${c} (${short(a)})` : short(a);
+  };
+  const loteRef = (a) => {
+    const l = lotes.find((x) => same(x.addr, a));
+    return l ? `#${l.id} ${l.nome}` : short(a);
+  };
+  const addrVisiveis = new Set(visiveis.map((l) => l.addr.toLowerCase()));
+  const feedVisivel = feed.filter(({ ev }) => {
+    if (ev.src === "lote") return addrVisiveis.has(ev.address.toLowerCase());
+    if (ev.name === "LoteCriado") return addrVisiveis.has(ev.args.lote.toLowerCase());
+    return true;
+  });
+  const selLote = visiveis.find((l) => l.id === sel);
+  const hist = selLote
+    ? feed.filter((f) => histDe(f, selLote)).sort((a, b) => a.bloco - b.bloco || a.idx - b.idx)
+    : [];
+
   const tabs = [["consulta", "Consulta"], ["cadeia", "Minha cadeia"]];
   if (roles.admin || roles.fabricante) tabs.push(["fabricante", "Fabricante"]);
   if (roles.admin) tabs.push(["admin", "Admin"]);
@@ -300,7 +367,7 @@ export function Dapp() {
     <div className="container p-4">
       <h2>Lotes de suprimento</h2>
       <p>
-        <small>Conta <b>{me}</b> | {roles.admin ? "Administrador" : roles.fabricante ? "Fabricante" : "Usuário"}</small>{" "}
+        <small>Conta {names[me.toLowerCase()] ? <><b>{names[me.toLowerCase()]}</b> ({me})</> : <b>{me}</b>} | {roles.admin ? "Administrador" : roles.fabricante ? "Fabricante" : "Usuário"}</small>{" "}
         <button className="btn btn-sm btn-outline-secondary ml-2" onClick={logout}>Sair</button>
       </p>
 
@@ -318,18 +385,33 @@ export function Dapp() {
       </ul>
       {busy && <p>Aguardando transação…</p>}
 
-      {tab === "consulta" && (
+      {tab === "consulta" && (selLote ? (
+        <>
+          <button className="btn btn-link px-0 mb-2" onClick={() => setSel()}>← Voltar à lista</button>
+          <LoteCard l={selLote} me={me} nome={nome} />
+          <h5>Histórico do lote #{selLote.id}</h5>
+          <ul className="list-group">
+            {hist.map((f) => (
+              <li key={f.key} className="list-group-item py-2">
+                <small className="text-muted">{tsCache[f.bloco] ? new Date(tsCache[f.bloco] * 1000).toLocaleString() : "bloco " + f.bloco}</small>
+                <br />{describeHist(f.ev, nome)}
+              </li>
+            ))}
+            {hist.length === 0 && <li className="list-group-item">Sem eventos.</li>}
+          </ul>
+        </>
+      ) : (
         <>
           <input className="form-control mb-3" placeholder="Filtrar por ID do lote" value={busca} onChange={(e) => setBusca(e.target.value)} />
-          {visiveis.filter((l) => !busca || String(l.id) === busca.trim()).map((l) => <LoteCard key={l.id} l={l} me={me} />)}
+          {visiveis.filter((l) => !busca || String(l.id) === busca.trim()).map((l) => <LoteCard key={l.id} l={l} me={me} nome={nome} onSelect={(x) => setSel(x.id)} />)}
           {visiveis.length === 0 && <p>Nenhum lote visível.</p>}
         </>
-      )}
+      ))}
 
       {tab === "cadeia" && (
         <>
           {minhaCadeia.map((l) => (
-            <LoteCard key={l.id} l={l} me={me} custody
+            <LoteCard key={l.id} l={l} me={me} nome={nome} custody
               onTransfer={(x, to) => send(() => loteW(x).transferirCustodia(toAddr(to, "Novo custodiante")), "Custódia transferida")}
               onAvancar={(x) => send(() => loteW(x).alterarEstado(), "Estado alterado")} />
           ))}
@@ -358,7 +440,7 @@ export function Dapp() {
 
           <h5>{roles.admin ? "Todos os lotes" : "Meus lotes"}</h5>
           {meusLotes.map((l) => (
-            <LoteCard key={l.id} l={l} me={me} canDelete
+            <LoteCard key={l.id} l={l} me={me} nome={nome} canDelete
               onDelete={(x) => send(() => factory().delLote(x.id), "Lote deletado")} />
           ))}
         </>
@@ -383,13 +465,27 @@ export function Dapp() {
             <div className="mr-2">{input(aAdm, setAAdm, "nome", "Codenome")}</div>
             <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addAdministrador(toAddr(aAdm.addr, "Endereço"), aAdm.nome), "Administrador adicionado")}>Adicionar</button>
           </div>
+
+          <h5 className="mt-4">Cadastrados</h5>
+          <div style={{ overflowX: "auto" }}>
+            <table className="table table-sm">
+              <thead><tr><th>Papel</th><th>Codenome</th><th>Endereço</th></tr></thead>
+              <tbody>
+                {cadastros.map((c) => (
+                  <tr key={c.papel + c.addr}>
+                    <td>{c.papel}{!c.ativo && " (removido)"}</td><td>{c.cod}</td><td><small>{c.addr}</small></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 
       {tab === "eventos" && (
         <ul className="list-group">
-          {feed.map((f) => <li key={f.key} className="list-group-item py-2"><small className="text-muted">bloco {f.bloco}</small> {f.text}</li>)}
-          {feed.length === 0 && <li className="list-group-item">Sem eventos.</li>}
+          {feedVisivel.map((f) => <li key={f.key} className="list-group-item py-2"><small className="text-muted">bloco {f.bloco}</small> {describeEv(f.ev, nome, loteRef)}</li>)}
+          {feedVisivel.length === 0 && <li className="list-group-item">Sem eventos.</li>}
         </ul>
       )}
     </div>
