@@ -4,5 +4,11 @@
     "deployBlock": 1,
     "template": "0xa16E02E87b7454126E5E10d957A927A7F5B5d2be",
     "rede": "localhost"
+  },
+  "11155111": {
+    "address": "0xeE73138836748ea6312ed423519eD8491146Dd5F",
+    "deployBlock": 12253448,
+    "template": "0x878706b7EFfdE3Ba87f48500E5e1d8A9e197fB72",
+    "rede": "sepolia"
   }
 }

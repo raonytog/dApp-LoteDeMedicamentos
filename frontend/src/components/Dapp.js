@@ -9,8 +9,23 @@ import { NoWalletDetected } from "./NoWalletDetected";
 import { ConnectWallet } from "./ConnectWallet";
 import { Loading } from "./Loading";
 
-const CHAIN_ID = 31337;
+const CHAIN_ID = Number(process.env.REACT_APP_CHAIN_ID || 11155111);
 const CHAIN_HEX = "0x" + CHAIN_ID.toString(16);
+const NETWORK_PARAMS = {
+  11155111: {
+    chainId: "0xaa36a7",
+    chainName: "Sepolia",
+    rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"],
+    nativeCurrency: { name: "SepoliaETH", symbol: "ETH", decimals: 18 },
+    blockExplorerUrls: ["https://sepolia.etherscan.io"],
+  },
+  31337: {
+    chainId: "0x7a69",
+    chainName: "Hardhat Localhost",
+    rpcUrls: ["http://127.0.0.1:8545"],
+    nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
+  },
+};
 const ESTADOS = ["Fabricado", "Recolhido", "Em trânsito", "Entregue"];
 const DIA = 86400;
 
@@ -39,14 +54,11 @@ async function ensureNetwork() {
     });
   } catch (err) {
     if (err.code !== 4902) throw err;
+    const params = NETWORK_PARAMS[CHAIN_ID];
+    if (!params) throw err;
     await window.ethereum.request({
       method: "wallet_addEthereumChain",
-      params: [{
-        chainId: CHAIN_HEX,
-        chainName: "Hardhat Localhost",
-        rpcUrls: ["http://127.0.0.1:8545"],
-        nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
-      }],
+      params: [params],
     });
   }
 }
@@ -246,9 +258,9 @@ export function Dapp() {
     (async () => {
       try {
         const deploy = deployments[String(CHAIN_ID)];
-        if (!deploy) throw new Error("Sem deploy para a chain 31337. Rode o deploy.js.");
+        if (!deploy) throw new Error(`Sem deploy para a chain ${CHAIN_ID}. Rode o deploy.js.`);
         provider = new ethers.providers.Web3Provider(window.ethereum);
-        provider.pollingInterval = 1000;
+        provider.pollingInterval = CHAIN_ID === 31337 ? 1000 : 4000;
         if ((await provider.getCode(deploy.address)) === "0x")
           throw new Error("Nenhum contrato em " + deploy.address + ". Rode o deploy.js de novo e recarregue.");
         const factory = new ethers.Contract(deploy.address, FactoryArtifact.abi, provider.getSigner(account));
