@@ -2,7 +2,7 @@
   "name": "frontend",
   "version": "0.1.0",
   "private": true,
-  "homepage": "https://raonytog.github.io/dApp-LoteDeMedicamentos",
+  "homepage": ".",
   "dependencies": {
     "bootstrap": "^4.4.1",
     "ethers": "^5.4.7",
