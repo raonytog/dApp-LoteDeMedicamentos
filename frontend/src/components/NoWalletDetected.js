@@ -1,5 +1,9 @@
 import React from "react";
 
+/**
+ * Tela exibida quando `window.ethereum` não existe no navegador
+ * (ou seja, nenhuma extensão de carteira Ethereum como MetaMask está instalada).
+ */
 export function NoWalletDetected() {
   return (
     <div className="container">
