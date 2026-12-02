@@ -30,6 +30,7 @@ import deployments from "../contracts/deployments.json";
 import { NoWalletDetected } from "./NoWalletDetected";
 import { ConnectWallet } from "./ConnectWallet";
 import { Loading } from "./Loading";
+import { computeEventVisibility, evLoteAddr, filterLoteHistory } from "../utils/eventVisibility";
 
 // ============================================================================
 // 1. CONFIGURAÇÃO DE REDE E CONSTANTES
@@ -260,6 +261,7 @@ export function Dapp() {
   const [busca, setBusca] = useState("");           // filtro por ID na aba "Consulta"
   const [sel, setSel] = useState();                 // ID do lote selecionado para ver histórico detalhado
   const [tsCache, setTsCache] = useState({});       // cache { [numeroDoBloco]: timestampUnix }
+  const [deletedPriv, setDeletedPriv] = useState({}); // cache { [addrLower]: boolean } para privacidade de lotes deletados
 
   // --- Referências mutáveis (`useRef`) ---
   // Usamos `useRef` (e não `useState`) para valores que não precisam disparar
@@ -449,6 +451,59 @@ export function Dapp() {
     return () => { off = true; };
   }, [sel, feed, lotes, tsCache]);
 
+  /**
+   * Efeito 3b: carrega a flag `privacidade` de lotes deletados presentes no feed,
+   * para que a regra de visibilidade dos administradores (apenas lotes públicos)
+   * funcione mesmo após `delLote`.
+   */
+  useEffect(() => {
+    const provider = api.current.provider;
+    if (!provider || !feed.length) return;
+    const ativos = new Set(lotes.map((l) => l.addr.toLowerCase()));
+    const faltando = [
+      ...new Set(
+        feed
+          .map(({ ev }) => evLoteAddr(ev))
+          .filter((a) => a && !ativos.has(a) && deletedPriv[a] === undefined)
+      ),
+    ];
+    if (!faltando.length) return;
+    let off = false;
+    Promise.all(
+      faltando.map(async (addr) => {
+        try {
+          const c = new ethers.Contract(addr, LoteArtifact.abi, provider);
+          return [addr, Boolean(await c.privacidade())];
+        } catch (e) {
+          return [addr, true];
+        }
+      })
+    ).then((es) => {
+      if (!off) setDeletedPriv((p) => ({ ...p, ...Object.fromEntries(es) }));
+    });
+    return () => { off = true; };
+  }, [feed, lotes, deletedPriv]);
+
+  /**
+   * Calcula os eventos visíveis e a permissão de acesso à aba "Eventos"
+   * de acordo com o papel da conta conectada (Admin, Fabricante, Custodiante, Usuário).
+   */
+  const { feedVisivel, podeVerEventos, custodyCutoff } = useMemo(
+    () => computeEventVisibility({ feed, lotes, me: account, roles, deletedPriv }),
+    [feed, lotes, account, roles, deletedPriv]
+  );
+
+  /** Garante que, ao trocar de conta no MetaMask, o usuário não permaneça em uma aba sem permissão. */
+  useEffect(() => {
+    if (
+      (tab === "eventos" && !podeVerEventos) ||
+      (tab === "admin" && !roles.admin) ||
+      (tab === "fabricante" && !roles.admin && !roles.fabricante)
+    ) {
+      setTab("consulta");
+    }
+  }, [tab, podeVerEventos, roles]);
+
   /** Desconecta a sessão no frontend e pede ao MetaMask para revogar a permissão da conta. */
   const logout = async () => {
     try {
@@ -462,7 +517,7 @@ export function Dapp() {
     api.current = {};
     seen.current = new Set();
     setAccount(undefined); setReady(false); setErr();
-    setLotes([]); setFeed([]); setMsg(); setTab("consulta"); setSel();
+    setLotes([]); setFeed([]); setDeletedPriv({}); setMsg(); setTab("consulta"); setSel();
     setRoles({ admin: false, fabricante: false });
   };
 
@@ -511,8 +566,9 @@ export function Dapp() {
 
   // --- Regras de visibilidade e filtros derivados do estado ---
   const me = account;
-  // Lotes privados só são visíveis para o custodiante atual ou para o destinatário.
-  const visivel = (l) => !l.privacidade || same(l.custodiante, me) || same(l.destinatario, me);
+  // Lotes privados só são visíveis para o fabricante do lote, custodiante atual ou destinatário.
+  const visivel = (l) =>
+    !l.privacidade || same(l.fabricante, me) || same(l.custodiante, me) || same(l.destinatario, me);
   const visiveis = lotes.filter(visivel);
   // Lotes em que o usuário participa diretamente da entrega.
   const minhaCadeia = lotes.filter((l) => same(l.custodiante, me) || same(l.destinatario, me));
@@ -531,25 +587,16 @@ export function Dapp() {
     return l ? `#${l.id} ${l.nome}` : short(a);
   };
 
-  // Oculta do feed eventos de lotes privados aos quais a conta atual não tem acesso.
-  const addrVisiveis = new Set(visiveis.map((l) => l.addr.toLowerCase()));
-  const feedVisivel = feed.filter(({ ev }) => {
-    if (ev.src === "lote") return addrVisiveis.has(ev.address.toLowerCase());
-    if (ev.name === "LoteCriado") return addrVisiveis.has(ev.args.lote.toLowerCase());
-    return true;
-  });
-
   // Lote selecionado na aba "Consulta" e sua linha do tempo em ordem cronológica.
+  // Usuários comuns podem ver o histórico de lotes visíveis aqui (mas não a aba "Eventos").
   const selLote = visiveis.find((l) => l.id === sel);
-  const hist = selLote
-    ? feed.filter((f) => histDe(f, selLote)).sort((a, b) => a.bloco - b.bloco || a.idx - b.idx)
-    : [];
+  const hist = filterLoteHistory({ feed, lote: selLote, me, roles, custodyCutoff });
 
-  // Monta as abas visíveis de acordo com os papéis (Admin / Fabricante / Usuário comum).
+  // Monta as abas visíveis de acordo com os papéis (Admin / Fabricante / Custodiante / Usuário comum).
   const tabs = [["consulta", "Consulta"], ["cadeia", "Minha cadeia"]];
   if (roles.admin || roles.fabricante) tabs.push(["fabricante", "Fabricante"]);
   if (roles.admin) tabs.push(["admin", "Admin"]);
-  tabs.push(["eventos", "Eventos"]);
+  if (podeVerEventos) tabs.push(["eventos", "Eventos"]);
 
   // Helper para criar inputs controlados ligados a um objeto de estado (`obj` / `set`).
   const input = (obj, set, k, ph, type = "text") => (
@@ -636,7 +683,15 @@ export function Dapp() {
             ) : (
               <>
                 <input className="form-control mb-3" placeholder="Filtrar por ID do lote" value={busca} onChange={(e) => setBusca(e.target.value)} />
-                {visiveis.filter((l) => !busca || String(l.id) === busca.trim()).map((l) => <LoteCard key={l.id} l={l} me={me} nome={nome} onSelect={(x) => setSel(x.id)} />)}
+                {visiveis.filter((l) => !busca || String(l.id) === busca.trim()).map((l) => (
+                  <LoteCard
+                    key={l.id}
+                    l={l}
+                    me={me}
+                    nome={nome}
+                    onSelect={(x) => setSel(x.id)}
+                  />
+                ))}
                 {visiveis.length === 0 && <p className="mb-0">Nenhum lote visível.</p>}
               </>
             ))}
@@ -719,7 +774,7 @@ export function Dapp() {
             )}
 
             {/* ABA 5: Feed global de eventos visíveis em tempo real */}
-            {tab === "eventos" && (
+            {tab === "eventos" && podeVerEventos && (
               <ul className="list-group">
                 {feedVisivel.map((f) => <li key={f.key} className="list-group-item py-2"><small className="text-muted">bloco {f.bloco}</small> {describeEv(f.ev, nome, loteRef)}</li>)}
                 {feedVisivel.length === 0 && <li className="list-group-item">Sem eventos.</li>}
