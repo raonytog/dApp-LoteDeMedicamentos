@@ -1,16 +1,48 @@
+/**
+ * ============================================================================
+ * Dapp.js — Componente principal do frontend do Rastreador de Lotes
+ * ============================================================================
+ *
+ * Arquitetura geral (React + ethers.js v5 + MetaMask):
+ * 1. Conexão com a carteira: usa `window.ethereum` (injetado pelo MetaMask)
+ *    para pedir a conta do usuário e garantir que ele está na rede correta
+ *    (Sepolia por padrão, ou Hardhat local via REACT_APP_CHAIN_ID=31337).
+ * 2. Leitura de estado (gratuita, sem gas): usa um `Web3Provider` para chamar
+ *    funções `view` do contrato `LoteFactory` e de cada contrato `LoteSuprimento`.
+ * 3. Escrita / Transações (consomem gas e exigem assinatura no MetaMask):
+ *    usa `provider.getSigner(account)` para instanciar contratos com permissão
+ *    de envio de transações (`addLote`, `transferirCustodia`, `alterarEstado`, etc.).
+ * 4. Histórico e atualizações em tempo real: busca eventos passados com
+ *    `provider.getLogs(...)` a partir do bloco de deploy (`deployBlock`) e
+ *    escuta novos eventos com `provider.on(...)`.
+ */
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ethers } from "ethers";
 
+// Artefatos gerados pelo Hardhat (contêm a ABI — "mapa" das funções e eventos
+// de cada contrato) e os endereços implantados por chainId (deployments.json).
 import FactoryArtifact from "../contracts/LoteFactory.json";
 import LoteArtifact from "../contracts/LoteSuprimento.json";
 import deployments from "../contracts/deployments.json";
 
+// Componentes simples de tela (sem regra de negócio):
 import { NoWalletDetected } from "./NoWalletDetected";
 import { ConnectWallet } from "./ConnectWallet";
 import { Loading } from "./Loading";
 
+// ============================================================================
+// 1. CONFIGURAÇÃO DE REDE E CONSTANTES
+// ============================================================================
+
+// ID da rede alvo: Sepolia (11155111) por padrão. Pode ser sobrescrito em
+// desenvolvimento local rodando: REACT_APP_CHAIN_ID=31337 npm start
 const CHAIN_ID = Number(process.env.REACT_APP_CHAIN_ID || 11155111);
+
+// O MetaMask exige o chainId em hexadecimal (ex.: 11155111 -> "0xaa36a7").
 const CHAIN_HEX = "0x" + CHAIN_ID.toString(16);
+
+// Metadados usados caso o MetaMask ainda não tenha a rede cadastrada (erro 4902).
 const NETWORK_PARAMS = {
   11155111: {
     chainId: "0xaa36a7",
@@ -26,17 +58,36 @@ const NETWORK_PARAMS = {
     nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
   },
 };
+
+// Mapeia o enum `Estado` do Solidity (0, 1, 2, 3) para rótulos legíveis.
 const ESTADOS = ["Fabricado", "Recolhido", "Em trânsito", "Entregue"];
+
+// Quantidade de segundos em 1 dia (timestamps na blockchain são em segundos).
 const DIA = 86400;
 
+// Interfaces do ethers.js usadas para decodificar logs brutos (tópicos + data)
+// em objetos legíveis com nome do evento e argumentos nomeados.
 const factoryIface = new ethers.utils.Interface(FactoryArtifact.abi);
 const loteIface = new ethers.utils.Interface(LoteArtifact.abi);
 
+// ============================================================================
+// 2. FUNÇÕES UTILITÁRIAS
+// ============================================================================
+
+/** Abrevia um endereço Ethereum para exibição (ex.: "0x1234…abcd"). */
 const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
+
+/** Compara dois endereços Ethereum ignorando maiúsculas/minúsculas (checksum). */
 const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Extrai a mensagem de erro mais útil de exceções lançadas pelo MetaMask,
+ * ethers.js ou `require(...)` revertido no contrato Solidity.
+ */
 const errMsg = (e) =>
   e?.reason || e?.error?.message || e?.data?.message || e?.message || String(e);
 
+/** Valida e normaliza um endereço digitado em formulário antes de enviá-lo. */
 const toAddr = (v, campo) => {
   const s = (v || "").trim();
   if (!ethers.utils.isAddress(s))
@@ -44,6 +95,12 @@ const toAddr = (v, campo) => {
   return s;
 };
 
+/**
+ * Garante que o MetaMask está conectado à rede configurada em CHAIN_ID.
+ * - Primeiro tenta apenas trocar (`wallet_switchEthereumChain`).
+ * - Se a rede não existir no MetaMask (código 4902), pede para adicioná-la
+ *   (`wallet_addEthereumChain`) usando NETWORK_PARAMS.
+ */
 async function ensureNetwork() {
   const cid = await window.ethereum.request({ method: "eth_chainId" });
   if (parseInt(cid, 16) === CHAIN_ID) return;
@@ -63,6 +120,16 @@ async function ensureNetwork() {
   }
 }
 
+// ============================================================================
+// 3. DECODIFICAÇÃO E FORMATAÇÃO DE EVENTOS ON-CHAIN
+// ============================================================================
+
+/**
+ * Converte um log bruto da blockchain em um objeto padronizado.
+ * Se o endereço emissor for o da Factory, usa `factoryIface`; caso contrário,
+ * tenta decodificar como um evento de `LoteSuprimento` (`loteIface`).
+ * Retorna `null` se o log não pertencer a nenhuma das duas ABIs.
+ */
 function parseEv(log, factoryAddr) {
   try {
     const isF = same(log.address, factoryAddr);
@@ -73,6 +140,7 @@ function parseEv(log, factoryAddr) {
   }
 }
 
+/** Formata um evento para o feed global (aba "Eventos"). */
 function describeEv(ev, nome, loteRef) {
   const a = ev.args;
   switch (ev.name) {
@@ -87,6 +155,7 @@ function describeEv(ev, nome, loteRef) {
   }
 }
 
+/** Formata um evento para a linha do tempo individual de um lote. */
 function describeHist(ev, nome) {
   const a = ev.args;
   if (ev.name === "LoteCriado") return `Lote criado por ${nome(a.fabricante)}`;
@@ -95,10 +164,25 @@ function describeHist(ev, nome) {
   return ev.name;
 }
 
+/**
+ * Diz se um item do feed (`f`) pertence ao histórico do lote `l`:
+ * - Eventos emitidos pelo próprio contrato do lote (`EstadoAlterado`, `CustodiaTransferida`); ou
+ * - O evento `LoteCriado` emitido pela Factory contendo o endereço daquele lote.
+ */
 const histDe = (f, l) =>
   (f.ev.src === "lote" && same(f.ev.address, l.addr)) ||
   (f.ev.name === "LoteCriado" && same(f.ev.args.lote, l.addr));
 
+// ============================================================================
+// 4. SUBCOMPONENTES DE INTERFACE
+// ============================================================================
+
+/**
+ * Selo colorido indicando a situação de validade do lote:
+ * - Vermelho: já vencido
+ * - Amarelo: vence em até 30 dias
+ * - Verde: data formatada (mais de 30 dias)
+ */
 function ValidadeBadge({ ts }) {
   const dias = Math.floor((ts - Date.now() / 1000) / DIA);
   if (dias < 0) return <span className="badge badge-danger">vencido</span>;
@@ -106,7 +190,15 @@ function ValidadeBadge({ ts }) {
   return <span className="badge badge-success">{new Date(ts * 1000).toLocaleDateString()}</span>;
 }
 
+/**
+ * Cartão reutilizável que exibe os dados de um lote e, dependendo das props,
+ * mostra ações específicas:
+ * - `custody`: controles de transferir custódia e avançar estado (aba "Minha cadeia")
+ * - `onSelect`: botão "Ver histórico" (aba "Consulta")
+ * - `canDelete`: botão "Deletar lote" (aba "Fabricante")
+ */
 function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAvancar, onDelete }) {
+  // Estado local apenas do campo "Novo custodiante" deste cartão.
   const [novo, setNovo] = useState("");
   const nm = nome || short;
   const entregue = l.estado === 3;
@@ -120,6 +212,8 @@ function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAva
         <p className="mb-1">Quantidade: <b>{l.qtd}</b> | Endereço: <small>{l.addr}</small></p>
         <p className="mb-1">Fabricante: {nm(l.fabricante)} | Custodiante: <b>{nm(l.custodiante)}</b>{same(l.custodiante, me) && " (você)"} | Destinatário: {nm(l.destinatario)}</p>
         <p className="mb-2"><small>Hash da bula: {l.hash}</small></p>
+
+        {/* Só o custodiante atual pode transferir custódia ou avançar estado (enquanto não entregue). */}
         {custody && same(l.custodiante, me) && !entregue && (
           <div className="form-inline mb-2">
             <input className="form-control mr-2" style={{ width: 380 }} placeholder="Novo custodiante (0x…)" value={novo} onChange={(e) => setNovo(e.target.value)} />
@@ -134,34 +228,52 @@ function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAva
   );
 }
 
+/** Wrapper simples de Bootstrap para agrupar `<label>` + campo de formulário. */
 const Field = ({ label, children }) => (
   <div className="form-group"><label className="mb-1">{label}</label>{children}</div>
 );
 
-export function Dapp() {
-  const [account, setAccount] = useState();
-  const [ready, setReady] = useState(false);
-  const [err, setErr] = useState();
-  const [msg, setMsg] = useState();
-  const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState("consulta");
-  const [roles, setRoles] = useState({ admin: false, fabricante: false });
-  const [lotes, setLotes] = useState([]);
-  const [feed, setFeed] = useState([]);
-  const [busca, setBusca] = useState("");
-  const [sel, setSel] = useState();
-  const [tsCache, setTsCache] = useState({});
-  const api = useRef({});
-  const accRef = useRef();
-  const seen = useRef(new Set());
-  const refreshSeq = useRef(0);
+// ============================================================================
+// 5. COMPONENTE PRINCIPAL: Dapp
+// ============================================================================
 
+export function Dapp() {
+  // --- Estados de conexão e ciclo de vida ---
+  const [account, setAccount] = useState();         // endereço da carteira conectada
+  const [ready, setReady] = useState(false);        // true quando contratos e logs terminam de carregar
+  const [err, setErr] = useState();                 // erro fatal de conexão/rede (mostrado na tela ConnectWallet)
+  const [msg, setMsg] = useState();                 // feedback de transação: { ok: boolean, t: string }
+  const [busy, setBusy] = useState(false);          // true enquanto uma transação aguarda mineração
+
+  // --- Estados de navegação e dados lidos da blockchain ---
+  const [tab, setTab] = useState("consulta");       // aba ativa
+  const [roles, setRoles] = useState({ admin: false, fabricante: false }); // papéis da conta na Factory
+  const [lotes, setLotes] = useState([]);           // lista de todos os lotes ativos
+  const [feed, setFeed] = useState([]);             // histórico de eventos (Factory + Lotes)
+  const [busca, setBusca] = useState("");           // filtro por ID na aba "Consulta"
+  const [sel, setSel] = useState();                 // ID do lote selecionado para ver histórico detalhado
+  const [tsCache, setTsCache] = useState({});       // cache { [numeroDoBloco]: timestampUnix }
+
+  // --- Referências mutáveis (`useRef`) ---
+  // Usamos `useRef` (e não `useState`) para valores que não precisam disparar
+  // re-renderização ao mudar e que precisam ser lidos sempre atualizados dentro
+  // de callbacks assíncronos e listeners de eventos:
+  const api = useRef({});            // guarda { provider, factory, deploy }
+  const accRef = useRef();           // espelho síncrono de `account`
+  const seen = useRef(new Set());    // chaves "bloco-logIndex" já processadas (evita duplicatas no feed)
+  const refreshSeq = useRef(0);      // contador para descartar respostas antigas de `refresh()` (evita race condition)
+
+  // --- Estados dos formulários controlados ---
   const [fNovo, setFNovo] = useState({ cust: "", qtd: "", nome: "", bula: "", validade: "", privado: false, dest: "" });
   const [aAdm, setAAdm] = useState({ addr: "", nome: "" });
   const [aFab, setAFab] = useState({ addr: "", nome: "" });
   const [aDel, setADel] = useState("");
 
-  // codenomes de administradores/fabricantes, vindos dos eventos da Factory
+  /**
+   * Deriva um dicionário `{ endereco -> codenome }` e a tabela `cadastros`
+   * percorrendo os eventos da Factory em ordem cronológica.
+   * `useMemo` evita recalcular isso a cada renderização — só roda quando `feed` muda.
+   */
   const { names, cadastros } = useMemo(() => {
     const asc = [...feed].sort((a, b) => a.bloco - b.bloco || a.idx - b.idx);
     const names = {}, cad = {};
@@ -183,6 +295,16 @@ export function Dapp() {
     return { names, cadastros: Object.values(cad) };
   }, [feed]);
 
+  /**
+   * Lê o estado atual na blockchain:
+   * 1. Consulta os papéis da conta (`isAdmin`, `isFabricante`) e o maior ID (`_idSequence`).
+   * 2. Para cada ID de 1 até `seq`, obtém o endereço do contrato `LoteSuprimento`.
+   *    Se o contrato reverter (`CALL_EXCEPTION`), significa que o lote foi deletado e é ignorado.
+   * 3. Lê todos os atributos de cada lote em paralelo com `Promise.all`.
+   *
+   * O contador `refreshSeq` garante que, se dois `refresh()` rodarem ao mesmo tempo,
+   * apenas o mais recente atualiza o estado da tela.
+   */
   const refresh = useCallback(async () => {
     const { factory, provider } = api.current;
     const me = accRef.current;
@@ -215,6 +337,10 @@ export function Dapp() {
     setLotes(out);
   }, []);
 
+  /**
+   * Recebe um log bruto da blockchain, evita duplicatas usando `seen` (`bloco-logIndex`),
+   * decodifica com `parseEv` e insere no `feed` ordenado do mais recente para o mais antigo.
+   */
   const addLog = useCallback((log) => {
     const key = `${log.blockNumber}-${log.logIndex}`;
     if (seen.current.has(key)) return;
@@ -225,6 +351,7 @@ export function Dapp() {
       .sort((a, b) => b.bloco - a.bloco || b.idx - a.idx));
   }, []);
 
+  /** Solicita conexão de conta no MetaMask e valida/troca para a rede correta. */
   const connect = async () => {
     try {
       setErr();
@@ -235,7 +362,11 @@ export function Dapp() {
     } catch (e) { setErr(errMsg(e)); }
   };
 
-  // eventos da MetaMask
+  /**
+   * Efeito 1: escuta mudanças no MetaMask (troca de conta ou troca de rede).
+   * - `accountsChanged`: atualiza a conta ativa e força reinicialização (`ready = false`).
+   * - `chainChanged`: recarrega a página (prática recomendada pelo MetaMask).
+   */
   useEffect(() => {
     if (!window.ethereum) return;
     const onAcc = ([a]) => {
@@ -251,7 +382,15 @@ export function Dapp() {
     };
   }, []);
 
-  // inicializa contrato, histórico e eventos ao vivo
+  /**
+   * Efeito 2: roda sempre que uma conta é conectada (`account` muda).
+   * 1. Busca o endereço da Factory para `CHAIN_ID` em `deployments.json`.
+   * 2. Cria o `Web3Provider` (ponte entre o ethers.js e o MetaMask).
+   * 3. Confirma via `getCode` que existe bytecode implantado naquele endereço.
+   * 4. Instancia a Factory com o `signer` (para leitura e escrita) e chama `refresh()`.
+   * 5. Busca logs passados (`getLogs`) desde `deployBlock` e registra listeners ao vivo (`provider.on`).
+   * 6. No cleanup (ao trocar de conta ou desmontar), remove os listeners (`provider.off`).
+   */
   useEffect(() => {
     if (!account) return;
     let provider, filters = [];
@@ -268,7 +407,9 @@ export function Dapp() {
 
         await refresh();
 
+        // Filtro 1: qualquer evento emitido pela Factory.
         const fFactory = { address: deploy.address };
+        // Filtro 2: eventos de estado/custódia emitidos por qualquer contrato de Lote.
         const fLotes = { topics: [[loteIface.getEventTopic("EstadoAlterado"), loteIface.getEventTopic("CustodiaTransferida")]] };
         filters = [fFactory, fLotes];
 
@@ -283,6 +424,12 @@ export function Dapp() {
     return () => { if (provider) filters.forEach((f) => provider.off(f)); };
   }, [account, refresh, addLog]);
 
+  /**
+   * Efeito 3: carregamento sob demanda (lazy) da data/hora dos blocos.
+   * Os logs trazem apenas o número do bloco; para mostrar data e hora no histórico
+   * de um lote selecionado (`sel`), buscamos `getBlock(b).timestamp` apenas para
+   * os blocos que ainda não estão em `tsCache`.
+   */
   useEffect(() => {
     const l = lotes.find((x) => x.id === sel);
     if (!l || !api.current.provider) return;
@@ -295,9 +442,10 @@ export function Dapp() {
     return () => { off = true; };
   }, [sel, feed, lotes, tsCache]);
 
+  /** Desconecta a sessão no frontend e pede ao MetaMask para revogar a permissão da conta. */
   const logout = async () => {
     try {
-      // revoga a permissão no MetaMask para ele pedir a conta de novo no próximo login
+      // Revoga a permissão no MetaMask para ele pedir a conta de novo no próximo login
       await window.ethereum.request({
         method: "wallet_revokePermissions",
         params: [{ eth_accounts: {} }],
@@ -311,6 +459,12 @@ export function Dapp() {
     setRoles({ admin: false, fabricante: false });
   };
 
+  /**
+   * Helper central para envio de transações:
+   * - Marca `busy = true` para desabilitar botões e evitar envios duplicados.
+   * - Executa `fn()` (que abre o pop-up do MetaMask) e aguarda a confirmação em bloco (`tx.wait()`).
+   * - Mostra mensagem de sucesso ou erro e chama `refresh()` para sincronizar a tela.
+   */
   const send = async (fn, ok) => {
     setBusy(true); setMsg();
     try {
@@ -322,9 +476,16 @@ export function Dapp() {
     finally { setBusy(false); }
   };
 
+  // Atalhos para obter contratos conectados ao `signer` (prontos para enviar transações):
   const factory = () => api.current.factory;
   const loteW = (l) => new ethers.Contract(l.addr, LoteArtifact.abi, api.current.provider.getSigner(account));
 
+  /**
+   * Prepara os argumentos do formulário "Novo lote" e chama `factory.addLote(...)`:
+   * - `ethers.utils.id(texto)`: calcula o hash keccak256 (bytes32) da bula.
+   * - `ethers.utils.formatBytes32String(nome)`: converte texto curto (<= 31 bytes) para bytes32.
+   * - `validade`: converte a data do input HTML para timestamp Unix em segundos (fim do dia).
+   */
   const criarLote = () => {
     const f = fNovo;
     return send(() => factory().addLote(
@@ -334,19 +495,26 @@ export function Dapp() {
     ), "Lote criado");
   };
 
+  // --- Telas de guarda (renderização condicional antes do app principal) ---
   if (window.ethereum === undefined) return <NoWalletDetected />;
   if (!account || err) {
     return <ConnectWallet connectWallet={connect} networkError={err} dismiss={() => setErr()} />;
   }
   if (!ready) return <Loading />;
 
+  // --- Regras de visibilidade e filtros derivados do estado ---
   const me = account;
+  // Lotes privados só são visíveis para o custodiante atual ou para o destinatário.
   const visivel = (l) => !l.privacidade || same(l.custodiante, me) || same(l.destinatario, me);
   const visiveis = lotes.filter(visivel);
+  // Lotes em que o usuário participa diretamente da entrega.
   const minhaCadeia = lotes.filter((l) => same(l.custodiante, me) || same(l.destinatario, me));
+  // Lotes que o fabricante (ou admin) pode gerenciar/deletar.
   const meusLotes = lotes.filter((l) => visivel(l) && (roles.admin || same(l.fabricante, me)));
+  // Alertas de validade (<= 30 dias ou vencido) para lotes ainda não entregues.
   const alertas = lotes.filter((l) => visivel(l) && (same(l.fabricante, me) || same(l.custodiante, me)) && l.estado !== 3 && l.validade - Date.now() / 1000 <= 30 * DIA);
 
+  // Formatadores de endereço e referência de lote usados nos cartões e eventos.
   const nome = (a) => {
     const c = names[(a || "").toLowerCase()];
     return c ? `${c} (${short(a)})` : short(a);
@@ -355,39 +523,51 @@ export function Dapp() {
     const l = lotes.find((x) => same(x.addr, a));
     return l ? `#${l.id} ${l.nome}` : short(a);
   };
+
+  // Oculta do feed eventos de lotes privados aos quais a conta atual não tem acesso.
   const addrVisiveis = new Set(visiveis.map((l) => l.addr.toLowerCase()));
   const feedVisivel = feed.filter(({ ev }) => {
     if (ev.src === "lote") return addrVisiveis.has(ev.address.toLowerCase());
     if (ev.name === "LoteCriado") return addrVisiveis.has(ev.args.lote.toLowerCase());
     return true;
   });
+
+  // Lote selecionado na aba "Consulta" e sua linha do tempo em ordem cronológica.
   const selLote = visiveis.find((l) => l.id === sel);
   const hist = selLote
     ? feed.filter((f) => histDe(f, selLote)).sort((a, b) => a.bloco - b.bloco || a.idx - b.idx)
     : [];
 
+  // Monta as abas visíveis de acordo com os papéis (Admin / Fabricante / Usuário comum).
   const tabs = [["consulta", "Consulta"], ["cadeia", "Minha cadeia"]];
   if (roles.admin || roles.fabricante) tabs.push(["fabricante", "Fabricante"]);
   if (roles.admin) tabs.push(["admin", "Admin"]);
   tabs.push(["eventos", "Eventos"]);
 
+  // Helper para criar inputs controlados ligados a um objeto de estado (`obj` / `set`).
   const input = (obj, set, k, ph, type = "text") => (
     <input className="form-control" type={type} placeholder={ph} value={obj[k]} onChange={(e) => set({ ...obj, [k]: e.target.value })} />
   );
 
+  // ==========================================================================
+  // 6. RENDERIZAÇÃO (JSX)
+  // ==========================================================================
   return (
     <div className="container p-4">
+      {/* Cabeçalho com conta conectada, papel na rede e botão de logout */}
       <h2>Lotes de suprimento</h2>
       <p>
         <small>Conta {names[me.toLowerCase()] ? <><b>{names[me.toLowerCase()]}</b> ({me})</> : <b>{me}</b>} | {roles.admin ? "Administrador" : roles.fabricante ? "Fabricante" : "Usuário"}</small>{" "}
         <button className="btn btn-sm btn-outline-secondary ml-2" onClick={logout}>Sair</button>
       </p>
 
+      {/* Banners de alerta de validade e retorno da última transação */}
       {alertas.map((l) => (
         <div key={l.id} className="alert alert-warning py-2">Lote #{l.id} ({l.nome}): {l.validade < Date.now() / 1000 ? "VENCIDO" : "validade em menos de 30 dias"}</div>
       ))}
       {msg && <div className={"alert " + (msg.ok ? "alert-success" : "alert-danger")}>{msg.t}</div>}
 
+      {/* Barra de navegação por abas */}
       <ul className="nav nav-tabs mb-3">
         {tabs.map(([k, t]) => (
           <li className="nav-item" key={k}>
@@ -397,6 +577,7 @@ export function Dapp() {
       </ul>
       {busy && <p>Aguardando transação…</p>}
 
+      {/* ABA 1: Consulta pública (lista de lotes visíveis ou histórico de um lote) */}
       {tab === "consulta" && (selLote ? (
         <>
           <button className="btn btn-link px-0 mb-2" onClick={() => setSel()}>← Voltar à lista</button>
@@ -420,6 +601,7 @@ export function Dapp() {
         </>
       ))}
 
+      {/* ABA 2: Minha cadeia (ações de custodiante: transferir custódia e avançar estado) */}
       {tab === "cadeia" && (
         <>
           {minhaCadeia.map((l) => (
@@ -431,6 +613,7 @@ export function Dapp() {
         </>
       )}
 
+      {/* ABA 3: Fabricante (criação e remoção de lotes) */}
       {tab === "fabricante" && (
         <>
           <h5>Novo lote</h5>
@@ -458,6 +641,7 @@ export function Dapp() {
         </>
       )}
 
+      {/* ABA 4: Admin (cadastro/remoção de fabricantes e administradores) */}
       {tab === "admin" && (
         <>
           <h5>Adicionar fabricante</h5>
@@ -494,6 +678,7 @@ export function Dapp() {
         </>
       )}
 
+      {/* ABA 5: Feed global de eventos visíveis em tempo real */}
       {tab === "eventos" && (
         <ul className="list-group">
           {feedVisivel.map((f) => <li key={f.key} className="list-group-item py-2"><small className="text-muted">bloco {f.bloco}</small> {describeEv(f.ev, nome, loteRef)}</li>)}

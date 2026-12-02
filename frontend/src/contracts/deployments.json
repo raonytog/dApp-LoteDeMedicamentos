@@ -6,9 +6,9 @@
     "rede": "localhost"
   },
   "11155111": {
-    "address": "0xeE73138836748ea6312ed423519eD8491146Dd5F",
-    "deployBlock": 12253448,
-    "template": "0x878706b7EFfdE3Ba87f48500E5e1d8A9e197fB72",
+    "address": "0x0116A7813919B5a971F3a7008864B87158DB82Cc",
+    "deployBlock": 12253503,
+    "template": "0x6dB5f49E9ccF0760C33eBE5b337CB546D683eFDa",
     "rede": "sepolia"
   }
 }

@@ -1,5 +1,9 @@
 import React from "react";
 
+/**
+ * Banner vermelho (Bootstrap alert) usado para exibir mensagens de erro
+ * de conexão ou rede na tela de login, com botão para fechar (`dismiss`).
+ */
 export function NetworkErrorMessage({ message, dismiss }) {
   return (
     <div className="alert alert-danger" role="alert">

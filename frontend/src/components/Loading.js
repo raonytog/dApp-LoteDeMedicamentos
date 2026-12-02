@@ -1,5 +1,9 @@
 import React from "react";
 
+/**
+ * Overlay com spinner exibido enquanto o Dapp termina de carregar
+ * os contratos, lotes e eventos iniciais após conectar a carteira.
+ */
 export function Loading() {
   return (
     <div
