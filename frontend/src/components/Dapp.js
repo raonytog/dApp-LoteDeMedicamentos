@@ -205,13 +205,20 @@ function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAva
   return (
     <div className="card mb-3">
       <div className="card-body">
-        <h5 className="card-title">
-          #{l.id} {l.nome} <span className="badge badge-info">{ESTADOS[l.estado]}</span>{" "}
-          <ValidadeBadge ts={l.validade} /> {l.privacidade && <span className="badge badge-secondary">privado</span>}
-        </h5>
-        <p className="mb-1">Quantidade: <b>{l.qtd}</b> | Endereço: <small>{l.addr}</small></p>
-        <p className="mb-1">Fabricante: {nm(l.fabricante)} | Custodiante: <b>{nm(l.custodiante)}</b>{same(l.custodiante, me) && " (você)"} | Destinatário: {nm(l.destinatario)}</p>
-        <p className="mb-2"><small>Hash da bula: {l.hash}</small></p>
+        <div className="card-title">
+          <span>REGISTRO #{l.id} — {l.nome}</span>
+          <span className="badge badge-info">{ESTADOS[l.estado]}</span>
+          <ValidadeBadge ts={l.validade} />
+          {l.privacidade && <span className="badge badge-secondary">privado</span>}
+        </div>
+        <div className="xp-meta-grid">
+          <div><span className="xp-meta-label">Quantidade:</span> <b>{l.qtd}</b> un.</div>
+          <div><span className="xp-meta-label">Fabricante:</span> {nm(l.fabricante)}</div>
+          <div><span className="xp-meta-label">Custodiante:</span> <b>{nm(l.custodiante)}</b>{same(l.custodiante, me) && " (você)"}</div>
+          <div><span className="xp-meta-label">Destinatário:</span> {nm(l.destinatario)}</div>
+        </div>
+        <p className="mb-1"><span className="xp-meta-label">Contrato:</span> <span className="xp-mono">{l.addr}</span></p>
+        <p className="mb-2"><span className="xp-meta-label">Hash da bula:</span> <span className="xp-mono">{l.hash}</span></p>
 
         {/* Só o custodiante atual pode transferir custódia ou avançar estado (enquanto não entregue). */}
         {custody && same(l.custodiante, me) && !entregue && (
@@ -550,141 +557,186 @@ export function Dapp() {
   );
 
   // ==========================================================================
-  // 6. RENDERIZAÇÃO (JSX)
+  // 6. RENDERIZAÇÃO (JSX — Janela principal estilo sistema hospitalar XP)
   // ==========================================================================
+  const redeNome = NETWORK_PARAMS[CHAIN_ID]?.chainName || `Chain ${CHAIN_ID}`;
+  const papelAtual = roles.admin ? "Administrador" : roles.fabricante ? "Fabricante" : "Usuário";
+
   return (
-    <div className="container p-4">
-      {/* Cabeçalho com conta conectada, papel na rede e botão de logout */}
-      <h2>Lotes de suprimento</h2>
-      <p>
-        <small>Conta {names[me.toLowerCase()] ? <><b>{names[me.toLowerCase()]}</b> ({me})</> : <b>{me}</b>} | {roles.admin ? "Administrador" : roles.fabricante ? "Fabricante" : "Usuário"}</small>{" "}
-        <button className="btn btn-sm btn-outline-secondary ml-2" onClick={logout}>Sair</button>
-      </p>
+    <div className="xp-shell">
+      <div className="xp-window">
+        {/* Barra de título azul clássica do Windows XP */}
+        <div className="xp-titlebar">
+          <div className="xp-titlebar-left">
+            <span className="xp-cross-icon">+</span>
+            <span className="xp-title-text">
+              SGLS — Sistema de Controle de Lotes de Suprimentos Hospitalares [{redeNome}]
+            </span>
+          </div>
+          <div className="xp-win-controls" aria-hidden="true">
+            <span className="xp-win-btn">_</span>
+            <span className="xp-win-btn">□</span>
+            <span className="xp-win-btn xp-win-btn-close">×</span>
+          </div>
+        </div>
 
-      {/* Banners de alerta de validade e retorno da última transação */}
-      {alertas.map((l) => (
-        <div key={l.id} className="alert alert-warning py-2">Lote #{l.id} ({l.nome}): {l.validade < Date.now() / 1000 ? "VENCIDO" : "validade em menos de 30 dias"}</div>
-      ))}
-      {msg && <div className={"alert " + (msg.ok ? "alert-success" : "alert-danger")}>{msg.t}</div>}
+        {/* Faixa do operador conectado, papel na rede e botão de logout */}
+        <div className="xp-toolbar">
+          <div className="xp-toolbar-info">
+            <span className="xp-role-tag">{papelAtual}</span>
+            <span>
+              <strong>Operador:</strong>{" "}
+              {names[me.toLowerCase()] ? (
+                <><b>{names[me.toLowerCase()]}</b> (<span className="xp-mono">{me}</span>)</>
+              ) : (
+                <span className="xp-mono"><b>{me}</b></span>
+              )}
+            </span>
+          </div>
+          <button className="btn btn-sm" onClick={logout}>Encerrar sessão</button>
+        </div>
 
-      {/* Barra de navegação por abas */}
-      <ul className="nav nav-tabs mb-3">
-        {tabs.map(([k, t]) => (
-          <li className="nav-item" key={k}>
-            <button className={"nav-link" + (tab === k ? " active" : "")} onClick={() => setTab(k)}>{t}</button>
-          </li>
-        ))}
-      </ul>
-      {busy && <p>Aguardando transação…</p>}
+        <div className="xp-body">
+          {/* Banners de alerta de validade e retorno da última transação */}
+          {alertas.map((l) => (
+            <div key={l.id} className="alert alert-warning py-2">
+              <strong>Atenção — Lote #{l.id} ({l.nome}):</strong>{" "}
+              {l.validade < Date.now() / 1000 ? "VENCIDO" : "validade em menos de 30 dias"}
+            </div>
+          ))}
+          {msg && <div className={"alert " + (msg.ok ? "alert-success" : "alert-danger")}>{msg.t}</div>}
+          {busy && <div className="xp-busy-bar">Aguardando confirmação da transação na rede…</div>}
 
-      {/* ABA 1: Consulta pública (lista de lotes visíveis ou histórico de um lote) */}
-      {tab === "consulta" && (selLote ? (
-        <>
-          <button className="btn btn-link px-0 mb-2" onClick={() => setSel()}>← Voltar à lista</button>
-          <LoteCard l={selLote} me={me} nome={nome} />
-          <h5>Histórico do lote #{selLote.id}</h5>
-          <ul className="list-group">
-            {hist.map((f) => (
-              <li key={f.key} className="list-group-item py-2">
-                <small className="text-muted">{tsCache[f.bloco] ? new Date(tsCache[f.bloco] * 1000).toLocaleString() : "bloco " + f.bloco}</small>
-                <br />{describeHist(f.ev, nome)}
+          {/* Barra de navegação por abas estilo Property Sheet */}
+          <ul className="nav nav-tabs">
+            {tabs.map(([k, t]) => (
+              <li className="nav-item" key={k}>
+                <button className={"nav-link" + (tab === k ? " active" : "")} onClick={() => setTab(k)}>{t}</button>
               </li>
             ))}
-            {hist.length === 0 && <li className="list-group-item">Sem eventos.</li>}
           </ul>
-        </>
-      ) : (
-        <>
-          <input className="form-control mb-3" placeholder="Filtrar por ID do lote" value={busca} onChange={(e) => setBusca(e.target.value)} />
-          {visiveis.filter((l) => !busca || String(l.id) === busca.trim()).map((l) => <LoteCard key={l.id} l={l} me={me} nome={nome} onSelect={(x) => setSel(x.id)} />)}
-          {visiveis.length === 0 && <p>Nenhum lote visível.</p>}
-        </>
-      ))}
 
-      {/* ABA 2: Minha cadeia (ações de custodiante: transferir custódia e avançar estado) */}
-      {tab === "cadeia" && (
-        <>
-          {minhaCadeia.map((l) => (
-            <LoteCard key={l.id} l={l} me={me} nome={nome} custody
-              onTransfer={(x, to) => send(() => loteW(x).transferirCustodia(toAddr(to, "Novo custodiante")), "Custódia transferida")}
-              onAvancar={(x) => send(() => loteW(x).alterarEstado(), "Estado alterado")} />
-          ))}
-          {minhaCadeia.length === 0 && <p>Você não é custodiante nem destinatário de nenhum lote.</p>}
-        </>
-      )}
+          <div className="xp-tab-panel">
+            {/* ABA 1: Consulta pública (lista de lotes visíveis ou histórico de um lote) */}
+            {tab === "consulta" && (selLote ? (
+              <>
+                <button className="btn btn-link px-0 mb-2" onClick={() => setSel()}>← Voltar à lista</button>
+                <LoteCard l={selLote} me={me} nome={nome} />
+                <h5>Histórico do lote #{selLote.id}</h5>
+                <ul className="list-group">
+                  {hist.map((f) => (
+                    <li key={f.key} className="list-group-item py-2">
+                      <small className="text-muted">{tsCache[f.bloco] ? new Date(tsCache[f.bloco] * 1000).toLocaleString() : "bloco " + f.bloco}</small>
+                      <br />{describeHist(f.ev, nome)}
+                    </li>
+                  ))}
+                  {hist.length === 0 && <li className="list-group-item">Sem eventos.</li>}
+                </ul>
+              </>
+            ) : (
+              <>
+                <input className="form-control mb-3" placeholder="Filtrar por ID do lote" value={busca} onChange={(e) => setBusca(e.target.value)} />
+                {visiveis.filter((l) => !busca || String(l.id) === busca.trim()).map((l) => <LoteCard key={l.id} l={l} me={me} nome={nome} onSelect={(x) => setSel(x.id)} />)}
+                {visiveis.length === 0 && <p className="mb-0">Nenhum lote visível.</p>}
+              </>
+            ))}
 
-      {/* ABA 3: Fabricante (criação e remoção de lotes) */}
-      {tab === "fabricante" && (
-        <>
-          <h5>Novo lote</h5>
-          <div className="row">
-            <div className="col-md-6"><Field label="Custodiante inicial (vazio = você)">{input(fNovo, setFNovo, "cust", "0x…")}</Field></div>
-            <div className="col-md-6"><Field label="Destinatário">{input(fNovo, setFNovo, "dest", "0x…")}</Field></div>
-            <div className="col-md-4"><Field label="Nome (até 31 caracteres)">{input(fNovo, setFNovo, "nome", "Dipirona 500mg")}</Field></div>
-            <div className="col-md-4"><Field label="Quantidade">{input(fNovo, setFNovo, "qtd", "100", "number")}</Field></div>
-            <div className="col-md-4"><Field label="Validade">{input(fNovo, setFNovo, "validade", "", "date")}</Field></div>
-            <div className="col-12"><Field label="Bula (o texto vira o hash gravado na chain)">
-              <textarea className="form-control" rows={2} value={fNovo.bula} onChange={(e) => setFNovo({ ...fNovo, bula: e.target.value })} />
-            </Field></div>
-          </div>
-          <div className="form-check mb-3">
-            <input id="priv" type="checkbox" className="form-check-input" checked={fNovo.privado} onChange={(e) => setFNovo({ ...fNovo, privado: e.target.checked })} />
-            <label htmlFor="priv" className="form-check-label">Lote privado</label>
-          </div>
-          <button className="btn btn-primary mb-4" disabled={busy} onClick={criarLote}>Criar lote</button>
-
-          <h5>{roles.admin ? "Todos os lotes" : "Meus lotes"}</h5>
-          {meusLotes.map((l) => (
-            <LoteCard key={l.id} l={l} me={me} nome={nome} canDelete
-              onDelete={(x) => send(() => factory().delLote(x.id), "Lote deletado")} />
-          ))}
-        </>
-      )}
-
-      {/* ABA 4: Admin (cadastro/remoção de fabricantes e administradores) */}
-      {tab === "admin" && (
-        <>
-          <h5>Adicionar fabricante</h5>
-          <div className="form-inline mb-4">
-            <div className="mr-2">{input(aFab, setAFab, "addr", "Endereço 0x…")}</div>
-            <div className="mr-2">{input(aFab, setAFab, "nome", "Codenome")}</div>
-            <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addFabricante(toAddr(aFab.addr, "Endereço"), aFab.nome), "Fabricante adicionado")}>Adicionar</button>
-          </div>
-          <h5>Remover fabricante (pelo codenome)</h5>
-          <div className="form-inline mb-4">
-            <div className="mr-2"><input className="form-control" placeholder="Codenome" value={aDel} onChange={(e) => setADel(e.target.value)} /></div>
-            <button className="btn btn-outline-danger" disabled={busy} onClick={() => send(() => factory().delFabricante(aDel), "Fabricante removido")}>Remover</button>
-          </div>
-          <h5>Adicionar administrador</h5>
-          <div className="form-inline">
-            <div className="mr-2">{input(aAdm, setAAdm, "addr", "Endereço 0x…")}</div>
-            <div className="mr-2">{input(aAdm, setAAdm, "nome", "Codenome")}</div>
-            <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addAdministrador(toAddr(aAdm.addr, "Endereço"), aAdm.nome), "Administrador adicionado")}>Adicionar</button>
-          </div>
-
-          <h5 className="mt-4">Cadastrados</h5>
-          <div style={{ overflowX: "auto" }}>
-            <table className="table table-sm">
-              <thead><tr><th>Papel</th><th>Codenome</th><th>Endereço</th></tr></thead>
-              <tbody>
-                {cadastros.map((c) => (
-                  <tr key={c.papel + c.addr}>
-                    <td>{c.papel}{!c.ativo && " (removido)"}</td><td>{c.cod}</td><td><small>{c.addr}</small></td>
-                  </tr>
+            {/* ABA 2: Minha cadeia (ações de custodiante: transferir custódia e avançar estado) */}
+            {tab === "cadeia" && (
+              <>
+                {minhaCadeia.map((l) => (
+                  <LoteCard key={l.id} l={l} me={me} nome={nome} custody
+                    onTransfer={(x, to) => send(() => loteW(x).transferirCustodia(toAddr(to, "Novo custodiante")), "Custódia transferida")}
+                    onAvancar={(x) => send(() => loteW(x).alterarEstado(), "Estado alterado")} />
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
+                {minhaCadeia.length === 0 && <p className="mb-0">Você não é custodiante nem destinatário de nenhum lote.</p>}
+              </>
+            )}
 
-      {/* ABA 5: Feed global de eventos visíveis em tempo real */}
-      {tab === "eventos" && (
-        <ul className="list-group">
-          {feedVisivel.map((f) => <li key={f.key} className="list-group-item py-2"><small className="text-muted">bloco {f.bloco}</small> {describeEv(f.ev, nome, loteRef)}</li>)}
-          {feedVisivel.length === 0 && <li className="list-group-item">Sem eventos.</li>}
-        </ul>
-      )}
+            {/* ABA 3: Fabricante (criação e remoção de lotes) */}
+            {tab === "fabricante" && (
+              <>
+                <h5>Novo lote</h5>
+                <div className="row">
+                  <div className="col-md-6"><Field label="Custodiante inicial (vazio = você)">{input(fNovo, setFNovo, "cust", "0x…")}</Field></div>
+                  <div className="col-md-6"><Field label="Destinatário">{input(fNovo, setFNovo, "dest", "0x…")}</Field></div>
+                  <div className="col-md-4"><Field label="Nome (até 31 caracteres)">{input(fNovo, setFNovo, "nome", "Dipirona 500mg")}</Field></div>
+                  <div className="col-md-4"><Field label="Quantidade">{input(fNovo, setFNovo, "qtd", "100", "number")}</Field></div>
+                  <div className="col-md-4"><Field label="Validade">{input(fNovo, setFNovo, "validade", "", "date")}</Field></div>
+                  <div className="col-12"><Field label="Bula (o texto vira o hash gravado na chain)">
+                    <textarea className="form-control" rows={2} value={fNovo.bula} onChange={(e) => setFNovo({ ...fNovo, bula: e.target.value })} />
+                  </Field></div>
+                </div>
+                <div className="form-check mb-3">
+                  <input id="priv" type="checkbox" className="form-check-input" checked={fNovo.privado} onChange={(e) => setFNovo({ ...fNovo, privado: e.target.checked })} />
+                  <label htmlFor="priv" className="form-check-label">Lote privado</label>
+                </div>
+                <button className="btn btn-primary mb-4" disabled={busy} onClick={criarLote}>Criar lote</button>
+
+                <h5>{roles.admin ? "Todos os lotes" : "Meus lotes"}</h5>
+                {meusLotes.map((l) => (
+                  <LoteCard key={l.id} l={l} me={me} nome={nome} canDelete
+                    onDelete={(x) => send(() => factory().delLote(x.id), "Lote deletado")} />
+                ))}
+              </>
+            )}
+
+            {/* ABA 4: Admin (cadastro/remoção de fabricantes e administradores) */}
+            {tab === "admin" && (
+              <>
+                <h5>Adicionar fabricante</h5>
+                <div className="form-inline mb-4">
+                  <div className="mr-2">{input(aFab, setAFab, "addr", "Endereço 0x…")}</div>
+                  <div className="mr-2">{input(aFab, setAFab, "nome", "Codenome")}</div>
+                  <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addFabricante(toAddr(aFab.addr, "Endereço"), aFab.nome), "Fabricante adicionado")}>Adicionar</button>
+                </div>
+                <h5>Remover fabricante (pelo codenome)</h5>
+                <div className="form-inline mb-4">
+                  <div className="mr-2"><input className="form-control" placeholder="Codenome" value={aDel} onChange={(e) => setADel(e.target.value)} /></div>
+                  <button className="btn btn-outline-danger" disabled={busy} onClick={() => send(() => factory().delFabricante(aDel), "Fabricante removido")}>Remover</button>
+                </div>
+                <h5>Adicionar administrador</h5>
+                <div className="form-inline">
+                  <div className="mr-2">{input(aAdm, setAAdm, "addr", "Endereço 0x…")}</div>
+                  <div className="mr-2">{input(aAdm, setAAdm, "nome", "Codenome")}</div>
+                  <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addAdministrador(toAddr(aAdm.addr, "Endereço"), aAdm.nome), "Administrador adicionado")}>Adicionar</button>
+                </div>
+
+                <h5 className="mt-4">Cadastrados</h5>
+                <div style={{ overflowX: "auto" }}>
+                  <table className="table table-sm">
+                    <thead><tr><th>Papel</th><th>Codenome</th><th>Endereço</th></tr></thead>
+                    <tbody>
+                      {cadastros.map((c) => (
+                        <tr key={c.papel + c.addr}>
+                          <td>{c.papel}{!c.ativo && " (removido)"}</td><td>{c.cod}</td><td><span className="xp-mono">{c.addr}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* ABA 5: Feed global de eventos visíveis em tempo real */}
+            {tab === "eventos" && (
+              <ul className="list-group">
+                {feedVisivel.map((f) => <li key={f.key} className="list-group-item py-2"><small className="text-muted">bloco {f.bloco}</small> {describeEv(f.ev, nome, loteRef)}</li>)}
+                {feedVisivel.length === 0 && <li className="list-group-item">Sem eventos.</li>}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        {/* Barra de status inferior clássica com painéis rebaixados */}
+        <div className="xp-statusbar">
+          <div className="xp-status-pane">Rede: {redeNome} ({CHAIN_ID})</div>
+          <div className="xp-status-pane xp-status-pane-grow">
+            Factory: <span className="xp-mono">{short(api.current.deploy?.address)}</span>
+          </div>
+          <div className="xp-status-pane">Lotes visíveis: {visiveis.length}</div>
+        </div>
+      </div>
     </div>
   );
 }

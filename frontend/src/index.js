@@ -10,8 +10,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { Dapp } from "./components/Dapp";
 
-// Estilos prontos do Bootstrap (botões, cartões, abas, alertas, grid)
+// Estilos prontos do Bootstrap (grid e utilitários) + tema hospitalar Windows XP
 import "bootstrap/dist/css/bootstrap.css";
+import "./styles/hospital-xp.css";
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
 

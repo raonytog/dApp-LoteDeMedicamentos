@@ -1,37 +1,24 @@
 import React from "react";
 
 /**
- * Overlay com spinner exibido enquanto o Dapp termina de carregar
- * os contratos, lotes e eventos iniciais após conectar a carteira.
+ * Overlay com diálogo estilo Windows XP exibido enquanto o Dapp termina de
+ * carregar os contratos, lotes e eventos iniciais após conectar a carteira.
  */
 export function Loading() {
   return (
-    <div
-      style={{
-        position: "fixed",
-        zIndex: 2,
-        top: 0,
-        left: 0,
-        width: "100%",
-        height: "100%",
-        background: "rgba(255, 255, 255, 0.5)",
-      }}
-    >
-      <div
-        style={{
-          position: "absolute",
-          zIndex: 3,
-          top: "50%",
-          left: "50%",
-          width: "100px",
-          height: "50px",
-          marginLeft: "-50px",
-          marginTop: " -25px",
-          textAlign: "center",
-        }}
-      >
-        <div className="spinner-border" role="status">
-          <span className="sr-only">Loading...</span>
+    <div className="xp-loading-overlay">
+      <div className="xp-window" style={{ width: 340 }}>
+        <div className="xp-titlebar">
+          <div className="xp-titlebar-left">
+            <span className="xp-cross-icon">+</span>
+            <span className="xp-title-text">SGLS — Carregando registros</span>
+          </div>
+        </div>
+        <div className="xp-body d-flex align-items-center" style={{ gap: 12 }}>
+          <div className="spinner-border spinner-border-sm text-primary" role="status">
+            <span className="sr-only">Carregando...</span>
+          </div>
+          <span>Sincronizando contratos e histórico da blockchain…</span>
         </div>
       </div>
     </div>
