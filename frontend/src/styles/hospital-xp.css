@@ -1,0 +1,531 @@
+/* ============================================================================
+ * hospital-xp.css — Tema clássico institucional / hospitalar estilo Windows XP
+ * ============================================================================
+ * Importado após o Bootstrap em `src/index.js` para sobrescrever o visual
+ * moderno arredondado por janelas, abas, botões chanfrados, caixas de grupo
+ * e barra de status inspirados em sistemas hospitalares (HIS/ERP) dos anos 2000.
+ */
+
+:root {
+  --xp-desktop: #3a6ea5;          /* Azul clássico de fundo de área de trabalho */
+  --xp-surface: #ece9d8;          /* Bege-cinza característico do Windows XP Luna */
+  --xp-panel: #f7f6f0;            /* Fundo interno de abas e painéis */
+  --xp-white: #ffffff;
+  --xp-border-dark: #7f9db9;      /* Azul-acinzentado dos inputs do XP */
+  --xp-border-frame: #003c74;     /* Borda escura institucional */
+  --xp-border-light: #ffffff;
+  --xp-border-shadow: #aca899;
+  --xp-title-start: #0a246a;      /* Gradiente clássico da barra de título */
+  --xp-title-mid: #1f54a6;
+  --xp-title-end: #3b7dd8;
+  --xp-accent-orange: #e68b2c;    /* Detalhe laranja de aba ativa / hover do XP */
+  --xp-text: #111111;
+  --xp-muted: #4b4b4b;
+  --xp-navy: #003366;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background-color: var(--xp-desktop);
+  background-image:
+    linear-gradient(180deg, #2d5c8f 0%, #3a6ea5 45%, #2b5480 100%);
+  color: var(--xp-text);
+  font-family: Tahoma, "Segoe UI", Verdana, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* ============================================================================
+ * JANELA PRINCIPAL E DIÁLOGOS ESTILO WINDOWS XP
+ * ============================================================================ */
+
+.xp-shell {
+  max-width: 1060px;
+  margin: 18px auto 24px;
+  padding: 0 10px;
+}
+
+.xp-window {
+  background: var(--xp-surface);
+  border: 2px solid #0831d9;
+  border-top-color: #2c62e8;
+  border-left-color: #1c50cf;
+  border-right-color: #002387;
+  border-bottom-color: #002387;
+  border-radius: 6px 6px 2px 2px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.xp-dialog-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.xp-dialog {
+  width: 100%;
+  max-width: 480px;
+}
+
+/* Barra de título azul com gradiente Luna */
+.xp-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: linear-gradient(
+    180deg,
+    #3d8ef5 0%,
+    #1f64d6 14%,
+    #124eb8 55%,
+    #0e42a4 90%,
+    #1e60cf 100%
+  );
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 12px;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.55);
+  border-bottom: 1px solid #002387;
+  user-select: none;
+}
+
+.xp-titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.xp-cross-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: #ffffff;
+  color: #b71c1c;
+  border: 1px solid #002387;
+  border-radius: 2px;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: none;
+  flex-shrink: 0;
+}
+
+.xp-title-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.xp-win-controls {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.xp-win-btn {
+  width: 19px;
+  height: 19px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+  border: 1px solid #ffffff;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #5e97f6 0%, #245edb 100%);
+  box-shadow: inset 0 -1px 1px rgba(0, 0, 0, 0.3);
+  line-height: 1;
+}
+
+.xp-win-btn-close {
+  background: linear-gradient(180deg, #e97b62 0%, #c83721 100%);
+}
+
+/* Faixa superior de identificação do operador (estilo menu/toolbar hospitalar) */
+.xp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: linear-gradient(180deg, #f6f4ec 0%, #e4e0ce 100%);
+  border-bottom: 1px solid var(--xp-border-shadow);
+  font-size: 12px;
+}
+
+.xp-toolbar-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.xp-role-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  background: #0a246a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  border: 1px solid #00184a;
+}
+
+.xp-body {
+  padding: 12px 14px 14px;
+}
+
+/* Barra de status inferior com painéis rebaixados (sunken) */
+.xp-statusbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--xp-surface);
+  border-top: 1px solid var(--xp-border-shadow);
+  box-shadow: inset 0 1px 0 #ffffff;
+  font-size: 11px;
+  color: #333333;
+}
+
+.xp-status-pane {
+  padding: 2px 8px;
+  border-top: 1px solid #aca899;
+  border-left: 1px solid #aca899;
+  border-right: 1px solid #ffffff;
+  border-bottom: 1px solid #ffffff;
+  background: #ece9d8;
+}
+
+.xp-status-pane-grow {
+  flex: 1 1 auto;
+}
+
+.xp-mono {
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 12px;
+}
+
+/* ============================================================================
+ * ABAS ESTILO WINDOWS XP PROPERTY SHEET
+ * ============================================================================ */
+
+.xp-window .nav-tabs {
+  border-bottom: 1px solid #919b9c;
+  margin-bottom: 0 !important;
+  gap: 2px;
+}
+
+.xp-window .nav-tabs .nav-link {
+  background: linear-gradient(180deg, #ffffff 0%, #f0efe8 65%, #e2dfd5 100%);
+  color: #222222;
+  border: 1px solid #919b9c;
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+  padding: 5px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+
+.xp-window .nav-tabs .nav-link:hover {
+  border-top: 2px solid var(--xp-accent-orange);
+  padding-top: 4px;
+  background: linear-gradient(180deg, #ffffff 0%, #f7f5ee 100%);
+}
+
+.xp-window .nav-tabs .nav-link.active {
+  background: var(--xp-panel);
+  color: var(--xp-navy);
+  font-weight: 700;
+  border-color: #919b9c #919b9c var(--xp-panel);
+  border-top: 3px solid var(--xp-accent-orange);
+  padding-top: 3px;
+}
+
+.xp-tab-panel {
+  background: var(--xp-panel);
+  border: 1px solid #919b9c;
+  border-top: none;
+  padding: 14px;
+  box-shadow: inset 1px 0 0 #ffffff, inset -1px -1px 0 #dcd8c8;
+}
+
+/* ============================================================================
+ * TÍTULOS, CARTÕES (GROUPBOX) E TABELAS CLÍNICAS
+ * ============================================================================ */
+
+.xp-window h5 {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--xp-navy);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  border-bottom: 1px solid #c9c6b7;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+}
+
+.xp-window .card {
+  background: #ffffff;
+  border: 1px solid #919b9c;
+  border-radius: 2px;
+  box-shadow: inset 1px 1px 0 #ffffff, 1px 1px 0 rgba(0, 0, 0, 0.06);
+}
+
+.xp-window .card-body {
+  padding: 10px 12px;
+}
+
+.xp-window .card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0a246a;
+  background: linear-gradient(180deg, #eef3fa 0%, #dce6f4 100%);
+  border: 1px solid #b5c7de;
+  padding: 4px 8px;
+  margin: -2px -2px 8px -2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.xp-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 4px 14px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.xp-meta-label {
+  color: var(--xp-muted);
+  font-weight: 700;
+}
+
+.xp-window .list-group-item {
+  border-radius: 0 !important;
+  border-color: #c7c4b6;
+  background: #ffffff;
+  font-size: 12px;
+}
+
+.xp-window .list-group-item:nth-child(even) {
+  background: #f8f7f2;
+}
+
+.xp-window .table {
+  background: #ffffff;
+  border: 1px solid #919b9c;
+  font-size: 12px;
+  margin-bottom: 0;
+}
+
+.xp-window .table thead th {
+  background: linear-gradient(180deg, #faf9f5 0%, #e1ded0 100%);
+  border-bottom: 1px solid #919b9c;
+  border-right: 1px solid #c7c4b6;
+  color: #111111;
+  font-weight: 700;
+  padding: 5px 8px;
+}
+
+.xp-window .table td {
+  border-top: 1px solid #dedbd0;
+  border-right: 1px solid #ece9de;
+  padding: 4px 8px;
+  vertical-align: middle;
+}
+
+/* ============================================================================
+ * INPUTS, BOTÕES CHANFRADOS, SELOS E ALERTAS
+ * ============================================================================ */
+
+.xp-window .form-group label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #222222;
+}
+
+.xp-window .form-control {
+  border: 1px solid var(--xp-border-dark);
+  border-radius: 0;
+  background: #ffffff;
+  color: #111111;
+  font-family: Tahoma, Arial, sans-serif;
+  font-size: 12px;
+  padding: 4px 7px;
+  height: auto;
+  box-shadow: inset 1px 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.xp-window .form-control:focus {
+  border-color: #0a246a;
+  box-shadow: inset 1px 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 1px #7f9db9;
+}
+
+/* Botões estilo Windows XP Luna */
+.xp-window .btn {
+  border-radius: 3px;
+  font-family: Tahoma, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 12px;
+  border: 1px solid var(--xp-border-frame);
+  background: linear-gradient(180deg, #ffffff 0%, #f3f2ec 55%, #dcd9ce 100%);
+  color: #111111;
+  box-shadow: inset 0 1px 0 #ffffff;
+  transition: none;
+}
+
+.xp-window .btn:hover:not(:disabled) {
+  border-color: var(--xp-border-frame);
+  box-shadow: inset 0 0 0 1px #f3c46b;
+  background: linear-gradient(180deg, #ffffff 0%, #f7f4e8 55%, #e5e0cf 100%);
+  color: #000000;
+}
+
+.xp-window .btn:active:not(:disabled) {
+  background: linear-gradient(180deg, #d7d4c8 0%, #ece9d8 100%);
+  box-shadow: inset 1px 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.xp-window .btn-primary,
+.xp-window .btn-warning {
+  border: 1px solid #003c74;
+  box-shadow: inset 0 0 0 1px #8db5e0;
+  color: #00235a;
+  font-weight: 700;
+}
+
+.xp-window .btn-outline-danger {
+  border-color: #8b2020;
+  color: #7d1414;
+}
+
+.xp-window .btn-outline-danger:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px #e09898;
+  color: #6b0f0f;
+}
+
+.xp-window .btn-link {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: #003399;
+  text-decoration: underline;
+  padding: 2px 4px;
+}
+
+.xp-window .btn-link:hover {
+  background: transparent;
+  box-shadow: none;
+  color: #001a66;
+}
+
+.xp-window .btn-sm {
+  font-size: 11px;
+  padding: 2px 9px;
+}
+
+/* Badges quadrados clínicos */
+.xp-window .badge {
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border: 1px solid rgba(0, 0, 0, 0.22);
+}
+
+.xp-window .badge-info {
+  background: #1d5b8c;
+  color: #ffffff;
+}
+
+.xp-window .badge-success {
+  background: #2b6e3f;
+  color: #ffffff;
+}
+
+.xp-window .badge-warning {
+  background: #d98a00;
+  color: #ffffff;
+}
+
+.xp-window .badge-danger {
+  background: #a61c1c;
+  color: #ffffff;
+}
+
+.xp-window .badge-secondary {
+  background: #5c636a;
+  color: #ffffff;
+}
+
+/* Alertas estilo caixa de aviso clássica */
+.xp-window .alert {
+  border-radius: 0;
+  font-size: 12px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-width: 1px;
+}
+
+.xp-window .alert-warning {
+  background: #ffffe1;
+  border-color: #9e8f34;
+  color: #4a3f00;
+}
+
+.xp-window .alert-success {
+  background: #eaf6ec;
+  border-color: #3d7d4b;
+  color: #164420;
+}
+
+.xp-window .alert-danger {
+  background: #fceaea;
+  border-color: #a62c2c;
+  color: #6e1111;
+}
+
+.xp-busy-bar {
+  background: #ffffe1;
+  border: 1px solid #9e8f34;
+  padding: 5px 10px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #333300;
+}
+
+/* Overlay de carregamento estilo diálogo XP */
+.xp-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgba(24, 48, 82, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
