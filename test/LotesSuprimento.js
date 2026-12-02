@@ -43,9 +43,10 @@ async function deployFixture() {
 // ---------- LoteFactory ----------
 describe("LoteFactory", function () {
     describe("Administracao", function () {
-        it("registra quem fez o deploy como administrador", async function () {
+        it("registra quem fez o deploy como administrador e owner", async function () {
             const { factory, admin } = await loadFixture(deployFixture);
             expect(await factory.isAdmin(admin.address)).to.equal(true);
+            expect(await factory.owner()).to.equal(admin.address);
         });
 
         it("permite que admin adicione administrador e emite AdministradorAdicionado", async function () {
@@ -61,6 +62,26 @@ describe("LoteFactory", function () {
             await expect(
                 factory.connect(fabricante).addAdministrador(estranho.address, "admin-b")
             ).to.be.revertedWith("O usuario logado nao esta cadastrado como administrador");
+        });
+
+        it("permite que owner remova administrador e emite AdministradorRemovido", async function () {
+            const { factory, estranho } = await loadFixture(deployFixture);
+            await factory.addAdministrador(estranho.address, "admin-b");
+            await expect(factory.delAdministrador("admin-b"))
+                .to.emit(factory, "AdministradorRemovido")
+                .withArgs(estranho.address, "admin-b");
+            expect(await factory.isAdmin(estranho.address)).to.equal(false);
+        });
+
+        it("barra nao-owner de remover administrador e impede remover o proprio owner", async function () {
+            const { factory, estranho } = await loadFixture(deployFixture);
+            await factory.addAdministrador(estranho.address, "admin-b");
+            await expect(
+                factory.connect(estranho).delAdministrador("admin-b")
+            ).to.be.revertedWith("Apenas o dono da Factory pode executar essa acao");
+            await expect(
+                factory.delAdministrador("admin")
+            ).to.be.revertedWith("O dono da Factory nao pode ser removido");
         });
 
         it("permite que admin cadastre fabricante e emite FabricanteAdicionado", async function () {
@@ -126,6 +147,7 @@ describe("LoteFactory", function () {
             const lote = await ethers.getContractAt("LoteSuprimento", await factory.getLote(1));
             expect(await lote.fabricante()).to.equal(fabricante.address);
             expect(await lote.custodiante()).to.equal(transportadora.address);
+            expect(await lote.custodianteSolicitado()).to.equal(ethers.constants.AddressZero);
             expect(await lote.estado()).to.equal(Estado.Fabricado);
             expect(await factory.getTotalLotes()).to.equal(1);
             expect(await factory.getLotesDoFabricante(fabricante.address)).to.deep.equal([
@@ -134,7 +156,7 @@ describe("LoteFactory", function () {
         });
 
         it("barra quem nao e fabricante nem admin", async function () {
-            const { factory, criarLote, estranho, transportadora, hospital } =
+            const { criarLote, estranho, transportadora, hospital } =
                 await loadFixture(deployFixture);
             await expect(
                 criarLote(estranho, { custodiante: transportadora.address, destinatario: hospital.address })
@@ -156,7 +178,7 @@ describe("LoteFactory", function () {
     });
 
     describe("delLote", function () {
-        it("permite ao fabricante dono remover, emite LoteDeletado e limpa a lista", async function () {
+        it("permite ao fabricante dono remover lote Fabricado, emite LoteDeletado e limpa a lista", async function () {
             const { factory, criarLote, fabricante, transportadora, hospital } =
                 await loadFixture(deployFixture);
             const dados = { custodiante: transportadora.address, destinatario: hospital.address };
@@ -169,6 +191,18 @@ describe("LoteFactory", function () {
             await expect(factory.getLote(id)).to.be.revertedWith("Lote nao existe");
             expect(await factory.getLotesDoFabricante(fabricante.address)).to.have.lengthOf(0);
             expect(await factory.getTotalLotes()).to.equal(0);
+        });
+
+        it("barra remocao de lote que ja saiu do estado Fabricado", async function () {
+            const { factory, criarLote, fabricante, transportadora, hospital } =
+                await loadFixture(deployFixture);
+            const { id, lote } = await criarLote(fabricante, {
+                custodiante: transportadora.address, destinatario: hospital.address,
+            });
+            await lote.connect(transportadora).iniciarTransito();
+            await expect(factory.connect(fabricante).delLote(id)).to.be.revertedWith(
+                "Apenas lotes que ainda nao foram recolhidos podem ser deletados"
+            );
         });
 
         it("barra outro fabricante de remover lote alheio", async function () {
@@ -241,15 +275,17 @@ describe("LoteFactory", function () {
     });
 
     describe("Consultas", function () {
-        it("getEstadoLote devolve estado e custodiante para qualquer usuario", async function () {
+        it("getEstadoLote devolve estado, custodiante e custodianteSolicitado para qualquer usuario", async function () {
             const { factory, criarLote, fabricante, transportadora, hospital, estranho } =
                 await loadFixture(deployFixture);
             const { id } = await criarLote(fabricante, {
                 custodiante: transportadora.address, destinatario: hospital.address,
             });
-            const [estado, custodiante] = await factory.connect(estranho).getEstadoLote(id);
+            const [estado, custodiante, custodianteSolicitado] =
+                await factory.connect(estranho).getEstadoLote(id);
             expect(estado).to.equal(Estado.Fabricado);
             expect(custodiante).to.equal(transportadora.address);
+            expect(custodianteSolicitado).to.equal(ethers.constants.AddressZero);
         });
     });
 });
@@ -265,48 +301,80 @@ describe("LoteSuprimento", function () {
         return { ...base, lote };
     }
 
-    it("percorre o fluxo completo ate Entregue emitindo os eventos", async function () {
+    it("percorre o fluxo completo ate Entregue com confirmacao de custodia emitindo os eventos", async function () {
         const { lote, transportadora, hospital } = await loadFixture(loteFixture);
 
-        await expect(lote.connect(transportadora).alterarEstado())
+        await expect(lote.connect(transportadora).iniciarTransito())
             .to.emit(lote, "EstadoAlterado")
-            .withArgs(Estado.Fabricado, Estado.Recolhido, transportadora.address);
-
-        await expect(lote.connect(transportadora).alterarEstado())
-            .to.emit(lote, "EstadoAlterado")
-            .withArgs(Estado.Recolhido, Estado.EmTransito, transportadora.address);
+            .withArgs(Estado.Fabricado, Estado.EmTransito, transportadora.address);
 
         await expect(lote.connect(transportadora).transferirCustodia(hospital.address))
-            .to.emit(lote, "CustodiaTransferida")
+            .to.emit(lote, "TransferenciaCustodiaSolicitada")
             .withArgs(transportadora.address, hospital.address);
 
-        await expect(lote.connect(hospital).alterarEstado())
-            .to.emit(lote, "EstadoAlterado")
+        expect(await lote.custodianteSolicitado()).to.equal(hospital.address);
+
+        await expect(lote.connect(hospital).aceitarCustodia())
+            .to.emit(lote, "CustodiaTransferida")
+            .withArgs(transportadora.address, hospital.address)
+            .and.to.emit(lote, "EstadoAlterado")
             .withArgs(Estado.EmTransito, Estado.Entregue, hospital.address);
 
         expect(await lote.estado()).to.equal(Estado.Entregue);
+        expect(await lote.custodiante()).to.equal(hospital.address);
+        expect(await lote.custodianteSolicitado()).to.equal(ethers.constants.AddressZero);
     });
 
-    it("volta para Recolhido se EmTransito com custodiante diferente do destinatario", async function () {
+    it("passa para Recolhido quando um custodiante intermediario aceita a custodia", async function () {
         const { lote, transportadora, estranho } = await loadFixture(loteFixture);
-        await lote.connect(transportadora).alterarEstado(); // Recolhido
-        await lote.connect(transportadora).alterarEstado(); // EmTransito
+        await lote.connect(transportadora).iniciarTransito();
         await lote.connect(transportadora).transferirCustodia(estranho.address);
 
-        await lote.connect(estranho).alterarEstado();
+        await expect(lote.connect(estranho).aceitarCustodia())
+            .to.emit(lote, "CustodiaTransferida")
+            .withArgs(transportadora.address, estranho.address)
+            .and.to.emit(lote, "EstadoAlterado")
+            .withArgs(Estado.EmTransito, Estado.Recolhido, estranho.address);
+
         expect(await lote.estado()).to.equal(Estado.Recolhido);
+        expect(await lote.custodiante()).to.equal(estranho.address);
     });
 
-    it("barra quem nao e o custodiante atual", async function () {
-        const { lote, estranho } = await loadFixture(loteFixture);
-        await expect(lote.connect(estranho).alterarEstado())
+    it("permite ao custodiante solicitado recusar a custodia", async function () {
+        const { lote, transportadora, estranho } = await loadFixture(loteFixture);
+        await lote.connect(transportadora).iniciarTransito();
+        await lote.connect(transportadora).transferirCustodia(estranho.address);
+
+        await expect(lote.connect(estranho).recusarCustodia())
+            .to.emit(lote, "CustodiaRecusada")
+            .withArgs(transportadora.address, estranho.address);
+
+        expect(await lote.custodiante()).to.equal(transportadora.address);
+        expect(await lote.custodianteSolicitado()).to.equal(ethers.constants.AddressZero);
+        expect(await lote.estado()).to.equal(Estado.EmTransito);
+    });
+
+    it("barra quem nao e o custodiante atual ou solicitado", async function () {
+        const { lote, transportadora, hospital, estranho } = await loadFixture(loteFixture);
+        await expect(lote.connect(estranho).iniciarTransito())
             .to.be.revertedWith("Apenas o custodiante atual pode executar essa acao");
+        await lote.connect(transportadora).iniciarTransito();
         await expect(lote.connect(estranho).transferirCustodia(estranho.address))
             .to.be.revertedWith("Apenas o custodiante atual pode executar essa acao");
+
+        await lote.connect(transportadora).transferirCustodia(hospital.address);
+        await expect(lote.connect(estranho).aceitarCustodia())
+            .to.be.revertedWith("Apenas o custodiante solicitado na transferencia de custodia pode aceita-la");
+        await expect(lote.connect(estranho).recusarCustodia())
+            .to.be.revertedWith("Apenas o custodiante solicitado na transferencia de custodia pode recusa-la");
     });
 
-    it("barra transferencia para endereco zero e para si mesmo", async function () {
-        const { lote, transportadora } = await loadFixture(loteFixture);
+    it("barra transferencia fora de EmTransito, para endereco zero ou para si mesmo", async function () {
+        const { lote, transportadora, hospital } = await loadFixture(loteFixture);
+        await expect(lote.connect(transportadora).transferirCustodia(hospital.address))
+            .to.be.revertedWith("O lote precisa estar em transito para mudanca de custodia");
+
+        await lote.connect(transportadora).iniciarTransito();
         await expect(lote.connect(transportadora).transferirCustodia(ethers.constants.AddressZero))
             .to.be.revertedWith("Endereco nao pode ser vazio");
         await expect(lote.connect(transportadora).transferirCustodia(transportadora.address))
@@ -315,13 +383,12 @@ describe("LoteSuprimento", function () {
 
     it("congela o lote depois de Entregue", async function () {
         const { lote, transportadora, hospital } = await loadFixture(loteFixture);
-        await lote.connect(transportadora).alterarEstado();
-        await lote.connect(transportadora).alterarEstado();
+        await lote.connect(transportadora).iniciarTransito();
         await lote.connect(transportadora).transferirCustodia(hospital.address);
-        await lote.connect(hospital).alterarEstado(); // Entregue
+        await lote.connect(hospital).aceitarCustodia(); // Entregue
 
-        await expect(lote.connect(hospital).alterarEstado()).to.be.revertedWith("O lote ja foi entregue");
+        await expect(lote.connect(hospital).iniciarTransito()).to.be.revertedWith("O lote ja foi entregue");
         await expect(lote.connect(hospital).transferirCustodia(transportadora.address))
-            .to.be.revertedWith("O lote ja foi entregue");
+            .to.be.revertedWith("O lote precisa estar em transito para mudanca de custodia");
     });
 });

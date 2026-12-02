@@ -13,6 +13,7 @@
 
 const ADMIN_EVENTS = new Set([
   "AdministradorAdicionado",
+  "AdministradorRemovido",
   "FabricanteAdicionado",
   "FabricanteRemovido",
 ]);

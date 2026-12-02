@@ -81,6 +81,9 @@ const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
 /** Compara dois endereços Ethereum ignorando maiúsculas/minúsculas (checksum). */
 const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
 
+/** Verifica se um endereço é nulo (vazio ou 0x0000...0000). */
+const isZero = (a) => !a || same(a, ethers.constants.AddressZero);
+
 /**
  * Extrai a mensagem de erro mais útil de exceções lançadas pelo MetaMask,
  * ethers.js ou `require(...)` revertido no contrato Solidity.
@@ -150,8 +153,11 @@ function describeEv(ev, nome, loteRef) {
     case "FabricanteAdicionado": return `Fabricante "${a.codenome}" adicionado (${short(a.fabricante)})`;
     case "FabricanteRemovido": return `Fabricante "${a.codenome}" removido`;
     case "AdministradorAdicionado": return `Administrador "${a.codenome}" adicionado (${short(a.admin)})`;
+    case "AdministradorRemovido": return `Administrador "${a.codenome}" removido`;
     case "EstadoAlterado": return `Lote ${loteRef(ev.address)}: ${ESTADOS[a.anterior]} → ${ESTADOS[a.novo]} (por ${nome(a.por)})`;
+    case "TransferenciaCustodiaSolicitada": return `Lote ${loteRef(ev.address)}: transferência solicitada ${nome(a.de)} → ${nome(a.para)}`;
     case "CustodiaTransferida": return `Lote ${loteRef(ev.address)}: custódia ${nome(a.de)} → ${nome(a.para)}`;
+    case "CustodiaRecusada": return `Lote ${loteRef(ev.address)}: custódia recusada por ${nome(a.para)} (de ${nome(a.de)})`;
     default: return ev.name;
   }
 }
@@ -161,7 +167,9 @@ function describeHist(ev, nome) {
   const a = ev.args;
   if (ev.name === "LoteCriado") return `Lote criado por ${nome(a.fabricante)}`;
   if (ev.name === "EstadoAlterado") return `Estado: ${ESTADOS[a.anterior]} → ${ESTADOS[a.novo]} (por ${nome(a.por)})`;
+  if (ev.name === "TransferenciaCustodiaSolicitada") return `Transferência de custódia solicitada de ${nome(a.de)} para ${nome(a.para)}`;
   if (ev.name === "CustodiaTransferida") return `Custódia transferida de ${nome(a.de)} para ${nome(a.para)}`;
+  if (ev.name === "CustodiaRecusada") return `Custódia recusada por ${nome(a.para)} (solicitada por ${nome(a.de)})`;
   return ev.name;
 }
 
@@ -198,11 +206,16 @@ function ValidadeBadge({ ts }) {
  * - `onSelect`: botão "Ver histórico" (aba "Consulta")
  * - `canDelete`: botão "Deletar lote" (aba "Fabricante")
  */
-function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAvancar, onDelete }) {
+function LoteCard({
+  l, me, nome, busy, custody, canDelete,
+  onSelect, onIniciarTransito, onTransfer, onAceitar, onRecusar, onDelete,
+}) {
   // Estado local apenas do campo "Novo custodiante" deste cartão.
   const [novo, setNovo] = useState("");
   const nm = nome || short;
   const entregue = l.estado === 3;
+  const emTransito = l.estado === 2;
+  const temSolicitacao = !isZero(l.custodianteSolicitado);
   return (
     <div className="card mb-3">
       <div className="card-body">
@@ -211,6 +224,7 @@ function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAva
           <span className="badge badge-info">{ESTADOS[l.estado]}</span>
           <ValidadeBadge ts={l.validade} />
           {l.privacidade && <span className="badge badge-secondary">privado</span>}
+          {temSolicitacao && <span className="badge badge-warning">transferência pendente</span>}
         </div>
         <div className="xp-meta-grid">
           <div><span className="xp-meta-label">Quantidade:</span> <b>{l.qtd}</b> un.</div>
@@ -218,19 +232,58 @@ function LoteCard({ l, me, nome, custody, canDelete, onSelect, onTransfer, onAva
           <div><span className="xp-meta-label">Custodiante:</span> <b>{nm(l.custodiante)}</b>{same(l.custodiante, me) && " (você)"}</div>
           <div><span className="xp-meta-label">Destinatário:</span> {nm(l.destinatario)}</div>
         </div>
+        {temSolicitacao && (
+          <p className="mb-1">
+            <span className="xp-meta-label">Custodiante solicitado:</span>{" "}
+            <b>{nm(l.custodianteSolicitado)}</b>{same(l.custodianteSolicitado, me) && " (você)"}
+          </p>
+        )}
         <p className="mb-1"><span className="xp-meta-label">Contrato:</span> <span className="xp-mono">{l.addr}</span></p>
         <p className="mb-2"><span className="xp-meta-label">Hash da bula:</span> <span className="xp-mono">{l.hash}</span></p>
 
-        {/* Só o custodiante atual pode transferir custódia ou avançar estado (enquanto não entregue). */}
+        {/* Ações do custodiante atual: iniciar trânsito (Fabricado/Recolhido) ou solicitar transferência (Em trânsito). */}
         {custody && same(l.custodiante, me) && !entregue && (
           <div className="form-inline mb-2">
-            <input className="form-control mr-2" style={{ width: 380 }} placeholder="Novo custodiante (0x…)" value={novo} onChange={(e) => setNovo(e.target.value)} />
-            <button className="btn btn-outline-primary mr-2" onClick={() => onTransfer(l, novo)}>Transferir custódia</button>
-            <button className="btn btn-primary" onClick={() => onAvancar(l)}>Avançar estado</button>
+            {!emTransito ? (
+              <button className="btn btn-primary" disabled={busy} onClick={() => onIniciarTransito(l)}>
+                Iniciar trânsito
+              </button>
+            ) : (
+              <>
+                <input
+                  className="form-control mr-2"
+                  style={{ width: 380 }}
+                  placeholder="Novo custodiante (0x…)"
+                  value={novo}
+                  onChange={(e) => setNovo(e.target.value)}
+                />
+                <button className="btn btn-outline-primary" disabled={busy} onClick={() => onTransfer(l, novo)}>
+                  Solicitar transferência
+                </button>
+              </>
+            )}
           </div>
         )}
+
+        {/* Ações do custodiante solicitado: aceitar ou recusar a transferência pendente. */}
+        {custody && emTransito && same(l.custodianteSolicitado, me) && (
+          <div className="form-inline mb-2">
+            <button className="btn btn-success mr-2" disabled={busy} onClick={() => onAceitar(l)}>
+              Aceitar custódia
+            </button>
+            <button className="btn btn-outline-danger" disabled={busy} onClick={() => onRecusar(l)}>
+              Recusar custódia
+            </button>
+          </div>
+        )}
+
         {onSelect && <button className="btn btn-sm btn-outline-info mr-2" onClick={() => onSelect(l)}>Ver histórico</button>}
-        {canDelete && <button className="btn btn-sm btn-outline-danger" onClick={() => onDelete(l)}>Deletar lote</button>}
+        {/* Só é possível deletar lotes que ainda estão no estado Fabricado (0). */}
+        {canDelete && l.estado === 0 && (
+          <button className="btn btn-sm btn-outline-danger" disabled={busy} onClick={() => onDelete(l)}>
+            Deletar lote
+          </button>
+        )}
       </div>
     </div>
   );
@@ -255,7 +308,7 @@ export function Dapp() {
 
   // --- Estados de navegação e dados lidos da blockchain ---
   const [tab, setTab] = useState("consulta");       // aba ativa
-  const [roles, setRoles] = useState({ admin: false, fabricante: false }); // papéis da conta na Factory
+  const [roles, setRoles] = useState({ admin: false, fabricante: false, owner: false }); // papéis da conta na Factory
   const [lotes, setLotes] = useState([]);           // lista de todos os lotes ativos
   const [feed, setFeed] = useState([]);             // histórico de eventos (Factory + Lotes)
   const [busca, setBusca] = useState("");           // filtro por ID na aba "Consulta"
@@ -275,6 +328,7 @@ export function Dapp() {
   // --- Estados dos formulários controlados ---
   const [fNovo, setFNovo] = useState({ cust: "", qtd: "", nome: "", bula: "", validade: "", privado: false, dest: "" });
   const [aAdm, setAAdm] = useState({ addr: "", nome: "" });
+  const [aDelAdm, setADelAdm] = useState("");
   const [aFab, setAFab] = useState({ addr: "", nome: "" });
   const [aDel, setADel] = useState("");
 
@@ -292,6 +346,9 @@ export function Dapp() {
         const k = a.admin.toLowerCase();
         names[k] = names[k] || a.codenome;
         cad["a" + k] = { papel: "Administrador", cod: a.codenome, addr: a.admin, ativo: true };
+      } else if (ev.name === "AdministradorRemovido") {
+        const c = cad["a" + a.admin.toLowerCase()];
+        if (c) c.ativo = false;
       } else if (ev.name === "FabricanteAdicionado") {
         const k = a.fabricante.toLowerCase();
         names[k] = names[k] || a.codenome;
@@ -319,30 +376,34 @@ export function Dapp() {
     const me = accRef.current;
     if (!factory || !me) return;
     const mySeq = ++refreshSeq.current;
-    const [admin, fabricante, seq] = await Promise.all([
-      factory.isAdmin(me), factory.isFabricante(me), factory._idSequence(),
+    const [admin, fabricante, ownerAddr, seq] = await Promise.all([
+      factory.isAdmin(me), factory.isFabricante(me), factory.owner(), factory._idSequence(),
     ]);
-    const out = [];
-    for (let i = 1; i <= seq.toNumber(); i++) {
-      let addr;
-      try { addr = await factory.getLote(i); }
-      catch (e) {
-        if (e.code !== "CALL_EXCEPTION" && !/revert/i.test(errMsg(e))) throw e; // erro real de rede
-        continue; // lote deletado
-      }
-      const c = new ethers.Contract(addr, LoteArtifact.abi, provider);
-      const [estado, fab, cust, qtd, nome, val, priv, dest, hash] = await Promise.all([
-        c.estado(), c.fabricante(), c.custodiante(), c.qtdSuprimentos(), c.nomeSuprimento(),
-        c.dataValidade(), c.privacidade(), c.destinatario(), c.hashMedicamento(),
-      ]);
-      out.push({
-        id: i, addr, estado, fabricante: fab, custodiante: cust, qtd: qtd.toString(),
-        nome: ethers.utils.parseBytes32String(nome), validade: val.toNumber(),
-        privacidade: priv, destinatario: dest, hash,
-      });
-    }
+    const ids = Array.from({ length: seq.toNumber() }, (_, k) => k + 1);
+    const results = await Promise.all(
+      ids.map(async (i) => {
+        let addr;
+        try { addr = await factory.getLote(i); }
+        catch (e) {
+          if (e.code !== "CALL_EXCEPTION" && !/revert/i.test(errMsg(e))) throw e; // erro real de rede
+          return null; // lote deletado
+        }
+        const c = new ethers.Contract(addr, LoteArtifact.abi, provider);
+        const [estado, fab, cust, custSol, qtd, nome, val, priv, dest, hash] = await Promise.all([
+          c.estado(), c.fabricante(), c.custodiante(), c.custodianteSolicitado(),
+          c.qtdSuprimentos(), c.nomeSuprimento(), c.dataValidade(), c.privacidade(),
+          c.destinatario(), c.hashMedicamento(),
+        ]);
+        return {
+          id: i, addr, estado, fabricante: fab, custodiante: cust, custodianteSolicitado: custSol,
+          qtd: qtd.toString(), nome: ethers.utils.parseBytes32String(nome),
+          validade: val.toNumber(), privacidade: priv, destinatario: dest, hash,
+        };
+      })
+    );
+    const out = results.filter(Boolean);
     if (mySeq !== refreshSeq.current) return; // chegou um refresh mais novo
-    setRoles({ admin, fabricante });
+    setRoles({ admin, fabricante, owner: same(ownerAddr, me) });
     setLotes(out);
   }, []);
 
@@ -419,7 +480,14 @@ export function Dapp() {
         // Filtro 1: qualquer evento emitido pela Factory.
         const fFactory = { address: deploy.address };
         // Filtro 2: eventos de estado/custódia emitidos por qualquer contrato de Lote.
-        const fLotes = { topics: [[loteIface.getEventTopic("EstadoAlterado"), loteIface.getEventTopic("CustodiaTransferida")]] };
+        const fLotes = {
+          topics: [[
+            loteIface.getEventTopic("EstadoAlterado"),
+            loteIface.getEventTopic("CustodiaTransferida"),
+            loteIface.getEventTopic("TransferenciaCustodiaSolicitada"),
+            loteIface.getEventTopic("CustodiaRecusada"),
+          ]],
+        };
         filters = [fFactory, fLotes];
 
         for (const f of filters) {
@@ -518,7 +586,7 @@ export function Dapp() {
     seen.current = new Set();
     setAccount(undefined); setReady(false); setErr();
     setLotes([]); setFeed([]); setDeletedPriv({}); setMsg(); setTab("consulta"); setSel();
-    setRoles({ admin: false, fabricante: false });
+    setRoles({ admin: false, fabricante: false, owner: false });
   };
 
   /**
@@ -566,12 +634,18 @@ export function Dapp() {
 
   // --- Regras de visibilidade e filtros derivados do estado ---
   const me = account;
-  // Lotes privados só são visíveis para o fabricante do lote, custodiante atual ou destinatário.
+  // Lotes privados só são visíveis para o fabricante, custodiante atual, custodiante solicitado ou destinatário.
   const visivel = (l) =>
-    !l.privacidade || same(l.fabricante, me) || same(l.custodiante, me) || same(l.destinatario, me);
+    !l.privacidade ||
+    same(l.fabricante, me) ||
+    same(l.custodiante, me) ||
+    same(l.custodianteSolicitado, me) ||
+    same(l.destinatario, me);
   const visiveis = lotes.filter(visivel);
-  // Lotes em que o usuário participa diretamente da entrega.
-  const minhaCadeia = lotes.filter((l) => same(l.custodiante, me) || same(l.destinatario, me));
+  // Lotes em que o usuário participa diretamente da entrega (incluindo transferências pendentes para ele).
+  const minhaCadeia = lotes.filter(
+    (l) => same(l.custodiante, me) || same(l.custodianteSolicitado, me) || same(l.destinatario, me)
+  );
   // Lotes que o fabricante (ou admin) pode gerenciar/deletar.
   const meusLotes = lotes.filter((l) => visivel(l) && (roles.admin || same(l.fabricante, me)));
   // Alertas de validade (<= 30 dias ou vencido) para lotes ainda não entregues.
@@ -607,7 +681,13 @@ export function Dapp() {
   // 6. RENDERIZAÇÃO (JSX — Janela principal estilo sistema hospitalar XP)
   // ==========================================================================
   const redeNome = NETWORK_PARAMS[CHAIN_ID]?.chainName || `Chain ${CHAIN_ID}`;
-  const papelAtual = roles.admin ? "Administrador" : roles.fabricante ? "Fabricante" : "Usuário";
+  const papelAtual = roles.owner
+    ? "Dono (Admin)"
+    : roles.admin
+      ? "Administrador"
+      : roles.fabricante
+        ? "Fabricante"
+        : "Usuário";
 
   return (
     <div className="xp-shell">
@@ -696,15 +776,17 @@ export function Dapp() {
               </>
             ))}
 
-            {/* ABA 2: Minha cadeia (ações de custodiante: transferir custódia e avançar estado) */}
+            {/* ABA 2: Minha cadeia (ações de custodiante: iniciar trânsito, solicitar/aceitar/recusar custódia) */}
             {tab === "cadeia" && (
               <>
                 {minhaCadeia.map((l) => (
-                  <LoteCard key={l.id} l={l} me={me} nome={nome} custody
-                    onTransfer={(x, to) => send(() => loteW(x).transferirCustodia(toAddr(to, "Novo custodiante")), "Custódia transferida")}
-                    onAvancar={(x) => send(() => loteW(x).alterarEstado(), "Estado alterado")} />
+                  <LoteCard key={l.id} l={l} me={me} nome={nome} busy={busy} custody
+                    onIniciarTransito={(x) => send(() => loteW(x).iniciarTransito(), "Lote em trânsito")}
+                    onTransfer={(x, to) => send(() => loteW(x).transferirCustodia(toAddr(to, "Novo custodiante")), "Transferência de custódia solicitada")}
+                    onAceitar={(x) => send(() => loteW(x).aceitarCustodia(), "Custódia aceita")}
+                    onRecusar={(x) => send(() => loteW(x).recusarCustodia(), "Custódia recusada")} />
                 ))}
-                {minhaCadeia.length === 0 && <p className="mb-0">Você não é custodiante nem destinatário de nenhum lote.</p>}
+                {minhaCadeia.length === 0 && <p className="mb-0">Você não é custodiante, custodiante solicitado nem destinatário de nenhum lote.</p>}
               </>
             )}
 
@@ -730,7 +812,7 @@ export function Dapp() {
 
                 <h5>{roles.admin ? "Todos os lotes" : "Meus lotes"}</h5>
                 {meusLotes.map((l) => (
-                  <LoteCard key={l.id} l={l} me={me} nome={nome} canDelete
+                  <LoteCard key={l.id} l={l} me={me} nome={nome} busy={busy} canDelete
                     onDelete={(x) => send(() => factory().delLote(x.id), "Lote deletado")} />
                 ))}
               </>
@@ -751,11 +833,21 @@ export function Dapp() {
                   <button className="btn btn-outline-danger" disabled={busy} onClick={() => send(() => factory().delFabricante(aDel), "Fabricante removido")}>Remover</button>
                 </div>
                 <h5>Adicionar administrador</h5>
-                <div className="form-inline">
+                <div className="form-inline mb-4">
                   <div className="mr-2">{input(aAdm, setAAdm, "addr", "Endereço 0x…")}</div>
                   <div className="mr-2">{input(aAdm, setAAdm, "nome", "Codenome")}</div>
                   <button className="btn btn-primary" disabled={busy} onClick={() => send(() => factory().addAdministrador(toAddr(aAdm.addr, "Endereço"), aAdm.nome), "Administrador adicionado")}>Adicionar</button>
                 </div>
+
+                {roles.owner && (
+                  <>
+                    <h5>Remover administrador (pelo codenome — apenas dono)</h5>
+                    <div className="form-inline">
+                      <div className="mr-2"><input className="form-control" placeholder="Codenome" value={aDelAdm} onChange={(e) => setADelAdm(e.target.value)} /></div>
+                      <button className="btn btn-outline-danger" disabled={busy} onClick={() => send(() => factory().delAdministrador(aDelAdm), "Administrador removido")}>Remover</button>
+                    </div>
+                  </>
+                )}
 
                 <h5 className="mt-4">Cadastrados</h5>
                 <div style={{ overflowX: "auto" }}>
