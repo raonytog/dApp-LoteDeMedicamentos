@@ -4,7 +4,9 @@ pragma solidity ^0.8.9;
 import "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 
 contract LoteSuprimento is Initializable {
+    event TransferenciaCustodiaSolicitada(address indexed de, address indexed para);
     event CustodiaTransferida(address indexed de, address indexed para);
+    event CustodiaRecusada(address indexed de, address indexed para);
     event EstadoAlterado(Estado anterior, Estado novo, address indexed por);
  
     enum Estado {
@@ -18,11 +20,12 @@ contract LoteSuprimento is Initializable {
     Estado  public estado;
     address public fabricante;
     address public custodiante;
+    address public custodianteSolicitado; // nulo quando nao tiver nenhuma solicitacao de mudanca de custodia
     uint256 public qtdSuprimentos;
     bytes32 public hashMedicamento;
     bytes32 public nomeSuprimento;
     uint256 public dataValidade;
-    bool public privacidade;        // true = privado, false = publico
+    bool public privacidade;              // true = privado, false = publico
     address public destinatario;
 
     constructor() {
@@ -34,8 +37,18 @@ contract LoteSuprimento is Initializable {
         _;
     }
 
+    modifier mudancaCustodiaSolicitada() {
+        require(custodianteSolicitado != address(0), "O custodiante precisa ter solicitado a transferencia de custodia");
+        _;
+    }
+
     modifier naoEntregue() {
         require(estado != Estado.Entregue, "O lote ja foi entregue");
+        _;
+    }
+
+    modifier emTransito() {
+        require(estado == Estado.EmTransito, "O lote precisa estar em transito para mudanca de custodia");
         _;
     }
 
@@ -63,6 +76,7 @@ contract LoteSuprimento is Initializable {
         fabricante = fabricante_;
         estado = Estado.Fabricado;
         custodiante = custodiante_;
+        custodianteSolicitado = address(0);
         qtdSuprimentos = qtdSuprimentos_;
         hashMedicamento = hashMedicamento_;
         nomeSuprimento = nomeSuprimento_;
@@ -71,25 +85,44 @@ contract LoteSuprimento is Initializable {
         destinatario = destinatario_;
     }
     
-    function transferirCustodia(address novoCustodiante_) external onlyCustodiante naoEntregue {
+    function transferirCustodia(address novoCustodiante_) external onlyCustodiante emTransito {
         require(novoCustodiante_ != address(0), "Endereco nao pode ser vazio");
         require(custodiante != novoCustodiante_, "O custodiante atual nao pode transferir a custodia para ele mesmo");
 
-        address anterior = custodiante;
-        custodiante = novoCustodiante_;
+        custodianteSolicitado = novoCustodiante_;
 
-        emit CustodiaTransferida(anterior, novoCustodiante_);
+        emit TransferenciaCustodiaSolicitada(custodiante, novoCustodiante_);
     }
 
-    function alterarEstado() external onlyCustodiante naoEntregue {
-        Estado anterior = estado;
+    function aceitarCustodia() external emTransito mudancaCustodiaSolicitada {
+        require(custodianteSolicitado == msg.sender, "Apenas o custodiante solicitado na transferencia de custodia pode aceita-la");
 
-        if (estado == Estado.Fabricado)         estado = Estado.Recolhido;      // acabou de ser criado, eh recolhido
-        else if (estado == Estado.Recolhido)    estado = Estado.EmTransito;     // pós recolhido, ele só pode estar em transito
-        else if (estado == Estado.EmTransito) {                             
-            if (custodiante != destinatario)    estado = Estado.Recolhido;      // o lote recebeu outro custodiante
-            else                                estado = Estado.Entregue;       // o lote chegou ao destinatario
-        }
+        address custodianteAnterior = custodiante;
+        custodiante = custodianteSolicitado;
+        custodianteSolicitado = address(0);
+
+        emit CustodiaTransferida(custodianteAnterior, custodiante);
+
+        Estado estadoAnterior = estado;
+        if (custodiante != destinatario) estado = Estado.Recolhido;
+        else                             estado = Estado.Entregue;
+
+        emit EstadoAlterado(estadoAnterior, estado, msg.sender);
+    }
+
+    function recusarCustodia() external emTransito mudancaCustodiaSolicitada {
+        require(custodianteSolicitado == msg.sender, "Apenas o custodiante solicitado na transferencia de custodia pode recusa-la");
+
+        emit CustodiaRecusada(custodiante, custodianteSolicitado);
+
+        custodianteSolicitado = address(0);
+    }
+
+    function iniciarTransito() external onlyCustodiante naoEntregue {
+        Estado anterior = estado;
+        require(estado == Estado.Fabricado || estado == Estado.Recolhido, "O lote ja esta em transito");
+        
+        estado = Estado.EmTransito;
 
         emit EstadoAlterado(anterior, estado, msg.sender);
     }

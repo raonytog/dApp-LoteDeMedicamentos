@@ -7,8 +7,10 @@ import "@openzeppelin/contracts/proxy/Clones.sol";
 
 contract LoteFactory {
     address public template;
+    address public owner;
 
     event AdministradorAdicionado(address indexed admin, string codenome);
+    event AdministradorRemovido(address indexed admin, string codenome);
     mapping(string => address)      public administradores;     // o codenome do adm devolve o endereco dele
     mapping(address => bool)        public isAdmin;             // o endereco do adm devolve se ele e adm ou nao
 
@@ -27,6 +29,12 @@ contract LoteFactory {
     constructor() {
         template = address(new LoteSuprimento());
         _setAdmin(msg.sender, "admin");
+        owner = msg.sender;
+    }
+
+    modifier onlyOwner() {
+        require(owner == msg.sender, "Apenas o dono da Factory pode executar essa acao");
+        _;
     }
 
     modifier onlyAdmin() {
@@ -51,14 +59,20 @@ contract LoteFactory {
     // ---------- funcoes para administradores ----------
     function addAdministrador(address admin_, string memory codenome_) external onlyAdmin {
         require(admin_ != address(0), "Endereco enviado nao pode ser vazio");
-        require(bytes(codenome_).length > 0, "Codenome nao pode ser vazio");
         require(isAdmin[admin_] == false, "Administrador ja foi cadastrado");
         require(administradores[codenome_] == address(0), "Codenome ja esta em uso");
 
-        isAdmin[admin_] = true;
-        administradores[codenome_] = admin_;
+        _setAdmin(admin_, codenome_);
+    }
 
-        emit AdministradorAdicionado(admin_, codenome_);
+    function delAdministrador(string memory codenome_) external onlyOwner() {
+        require(bytes(codenome_).length > 0, "Codenome nao pode ser vazio");
+        require(isAdmin[administradores[codenome_]] == true, "Administrador nao esta cadastrado");
+        require(administradores[codenome_] != owner, "O dono da Factory nao pode ser removido");
+
+        emit AdministradorRemovido(administradores[codenome_], codenome_);
+        isAdmin[administradores[codenome_]] = false;
+        delete administradores[codenome_];
     }
 
     function addFabricante(address fabricante_, string memory codenome_) external onlyAdmin {
@@ -118,6 +132,10 @@ contract LoteFactory {
             isAdmin[msg.sender] || fabricanteDoLote == msg.sender,
             "Apenas administradores e o fabricante do lote podem deleta-lo"
         );
+        require(
+            LoteSuprimento(lote).estado() == LoteSuprimento.Estado.Fabricado,
+            "Apenas lotes que ainda nao foram recolhidos podem ser deletados"
+        );
 
         // Remove tbm da lista do fabricante
         address[] storage lista = lotesDoFabricante[fabricanteDoLote];
@@ -151,11 +169,12 @@ contract LoteFactory {
         return lotesDoFabricante[fabricante_];
     }
 
-    function getEstadoLote(uint256 id_) external view returns (LoteSuprimento.Estado estado, address custodiante) {
+    function getEstadoLote(uint256 id_) external view returns (LoteSuprimento.Estado estado, address custodiante, address custodianteSolicitado) {
         address lote = _lotes[id_];
         require(lote != address(0), "Lote nao existe");
 
         estado = LoteSuprimento(lote).estado();
         custodiante = LoteSuprimento(lote).custodiante();
+        custodianteSolicitado = LoteSuprimento(lote).custodianteSolicitado();
     }
 }
